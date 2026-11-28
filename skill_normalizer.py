@@ -44,6 +44,16 @@ for _display, _keys in _GROUPS.items():
         ALIASES[skill_key(_k)] = _display
 
 
+_VARIANTS: dict[str, set[str]] = {}
+for _k, _d in ALIASES.items():
+    _VARIANTS.setdefault(_d, set()).add(_k)
+
+
+def variant_keys(name: str) -> set[str]:
+    """All keys that mean the same skill as name (its own key plus known aliases)."""
+    return set(_VARIANTS.get(canonical(name), set())) | {skill_key(name)}
+
+
 def canonical(name: str) -> str:
     """Display name: the alias target if known, else the input with spaces tidied."""
     tidy = " ".join(name.split())

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from gemini_service import generate_structured
 from prompts import job_requirements_v1
 from schemas import JobRequirementItem, JobRequirements
+from skill_normalizer import variant_keys
 
 logger = logging.getLogger(__name__)
 
@@ -23,12 +24,26 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _unescape(text: str) -> str:
+    return text.replace("&lt;", "<").replace("&gt;", ">")
+
+
 def evidence_in_text(evidence: str, job_text: str) -> bool:
     """True if the quote appears in the job text (ignoring case, spacing, fancy quotes/dashes)."""
-    needle = _normalize(evidence)
+    # The model may quote the escaped text it was shown, so undo the escaping.
+    needle = _normalize(_unescape(evidence))
     if len(needle) < 3:
         return False
     return needle in _normalize(job_text)
+
+
+def name_in_evidence(name: str, evidence: str) -> bool:
+    """True if the skill (or an alias) appears in the quote as a whole term."""
+    text = _normalize(_unescape(evidence))
+    for key in variant_keys(name):
+        if key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", text):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -47,7 +62,9 @@ def extract_job_requirements(job_title: str, job_text: str, *, client=None) -> E
     def keep(items: list[JobRequirementItem]) -> list[JobRequirementItem]:
         kept = []
         for item in items:
-            if evidence_in_text(item.evidence, job_text):
+            if evidence_in_text(item.evidence, job_text) and name_in_evidence(
+                item.name, item.evidence
+            ):
                 kept.append(item)
             else:
                 dropped.append(item)

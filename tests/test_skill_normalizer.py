@@ -26,3 +26,11 @@ def test_unknown_skill_keeps_casing():
 
 def test_java_is_not_javascript():
     assert normalize_key("Java") != normalize_key("JavaScript")
+
+
+def test_variant_keys():
+    from skill_normalizer import variant_keys
+
+    assert variant_keys("PostgreSQL") >= {"postgres", "postgresql", "psql"}
+    assert variant_keys("postgres") >= {"postgresql"}
+    assert variant_keys("Kafka") == {"kafka"}
