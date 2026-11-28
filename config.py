@@ -33,7 +33,11 @@ def get_settings() -> Settings:
     return load_settings()
 
 
+class ConfigError(RuntimeError):
+    pass
+
+
 def require(value: str | None, name: str) -> str:
     if not value:
-        raise RuntimeError(f"{name} is not configured")
+        raise ConfigError(f"{name} is not configured")
     return value

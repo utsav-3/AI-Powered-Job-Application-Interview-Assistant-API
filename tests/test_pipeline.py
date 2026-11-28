@@ -5,7 +5,7 @@ import pipeline_service
 from config import Settings
 from gemini_service import GeminiError
 from models import AIAnalysis, PipelineRun
-from pipeline_service import format_error, run_analysis_pipeline
+from pipeline_service import PipelineError, format_error, run_analysis_pipeline
 from schemas import AIAnalysisResult
 from tests.factories import make_application, make_profile, make_user
 
@@ -94,12 +94,25 @@ def test_error_message_truncated(db_session):
     app = _setup(db_session)
 
     def boom(prompt):
-        raise ValueError("x" * 1000)
+        raise PipelineError("x" * 1000)
 
     run = run_analysis_pipeline(db_session, app, analyzer=boom)
 
-    assert run.error_message == "ValueError: " + "x" * 200
-    assert format_error(ValueError("y" * 1000)) == "ValueError: " + "y" * 200
+    assert run.error_message == "PipelineError: " + "x" * 200
+    assert format_error(PipelineError("y" * 1000)) == "PipelineError: " + "y" * 200
+
+
+def test_plain_valueerror_from_library_is_generic(db_session):
+    app = _setup(db_session)
+
+    def analyzer(prompt):
+        raise ValueError("secret resume text")
+
+    run = run_analysis_pipeline(db_session, app, analyzer=analyzer)
+
+    assert run.error_message == "ValueError: internal error"
+    assert "secret resume text" not in run.error_message
+    assert _analyses(db_session, app)[0].error_message == "ValueError: internal error"
 
 
 def _boom(prompt):
@@ -118,7 +131,7 @@ def test_marking_commit_failure_raises_sanitized_error(db_session, monkeypatch):
         raise GeminiError("boom")
 
     try:
-        with pytest.raises(RuntimeError) as excinfo:
+        with pytest.raises(PipelineError) as excinfo:
             run_analysis_pipeline(db_session, app, analyzer=failing_analyzer)
         assert str(excinfo.value) == format_error(GeminiError("boom"))
         assert excinfo.value.__cause__ is None
@@ -146,7 +159,7 @@ def test_missing_run_during_marking_raises_sanitized_error(db_session, monkeypat
         )
         raise GeminiError("boom")
 
-    with pytest.raises(RuntimeError) as excinfo:
+    with pytest.raises(PipelineError) as excinfo:
         run_analysis_pipeline(db_session, app, analyzer=analyzer)
     assert str(excinfo.value) == "GeminiError: boom"
     assert excinfo.value.__cause__ is None

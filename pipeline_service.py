@@ -5,7 +5,7 @@ from typing import Callable
 from sqlalchemy.orm import Session
 
 import gemini_service
-from config import get_settings
+from config import ConfigError, get_settings
 from context_builder import (
     build_analysis_prompt,
     build_application_context,
@@ -25,11 +25,14 @@ logger = logging.getLogger(__name__)
 PROMPT_VERSION = "v1"
 
 
+class PipelineError(Exception):
+    pass
+
+
 def format_error(e: Exception) -> str:
     # Allowlist: only messages from our own code are persisted/exposed.
-    if isinstance(e, gemini_service.GeminiError) or type(e) in (
-        ValueError,
-        RuntimeError,
+    if isinstance(
+        e, (gemini_service.GeminiError, PipelineError, ConfigError)
     ):
         return f"{type(e).__name__}: {str(e)[:200]}"
     return f"{type(e).__name__}: internal error"
@@ -67,11 +70,11 @@ def run_analysis_pipeline(
 
         user = db.get(User, user_id)
         if user is None:
-            raise ValueError("Application owner not found")
+            raise PipelineError("Application owner not found")
 
         profile = db.get(UserProfile, user_id)
         if profile is None:
-            raise ValueError("User profile not found")
+            raise PipelineError("User profile not found")
 
         user_skills = (
             db.query(UserSkill).filter(UserSkill.user_id == user.id).all()
@@ -149,4 +152,4 @@ def run_analysis_pipeline(
                 run_id,
                 type(marking_error).__name__,
             )
-            raise RuntimeError(format_error(error)) from None
+            raise PipelineError(format_error(error)) from None
