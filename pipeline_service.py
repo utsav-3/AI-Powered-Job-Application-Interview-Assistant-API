@@ -26,7 +26,13 @@ PROMPT_VERSION = "v1"
 
 
 def format_error(e: Exception) -> str:
-    return f"{type(e).__name__}: {str(e)[:200]}"
+    # Allowlist: only messages from our own code are persisted/exposed.
+    if isinstance(e, gemini_service.GeminiError) or type(e) in (
+        ValueError,
+        RuntimeError,
+    ):
+        return f"{type(e).__name__}: {str(e)[:200]}"
+    return f"{type(e).__name__}: internal error"
 
 
 def run_analysis_pipeline(

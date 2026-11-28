@@ -161,3 +161,20 @@ def test_failure_is_logged_without_message(db_session, caplog, monkeypatch):
     assert "ValueError" in text
     assert "GENERATE_AI_ANALYSIS" in text
     assert "SECRET-RESUME-TEXT" not in text
+
+
+def test_unexpected_exception_message_is_generic(db_session):
+    class Boom(Exception):
+        pass
+
+    app = _setup(db_session)
+
+    def analyzer(prompt):
+        raise Boom("secret resume text")
+
+    run = run_analysis_pipeline(db_session, app, analyzer=analyzer)
+
+    assert run.error_message == "Boom: internal error"
+    analyses = _analyses(db_session, app)
+    assert analyses[0].error_message == "Boom: internal error"
+    assert "secret resume text" not in run.error_message
