@@ -1,10 +1,14 @@
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks
 from sqlalchemy.orm import Session
 from uuid import UUID
 
-from database import get_db
+from database import get_db, get_session_factory
 from models import User, Application, AIAnalysis, PipelineRun
-from pipeline_service import run_analysis_pipeline
+from pipeline_service import (
+    create_pipeline_run,
+    find_active_run,
+    run_pipeline_job,
+)
 from schemas import   ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse
 
 
@@ -186,11 +190,14 @@ def update_application_status(
     return application
 @app.post(
     "/applications/{application_id}/analyze",
-    response_model=PipelineRunResponse
+    response_model=PipelineRunResponse,
+    status_code=status.HTTP_202_ACCEPTED
 )
 def analyze_application(
     application_id: UUID,
-    db: Session = Depends(get_db)
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    session_factory=Depends(get_session_factory)
 ):
 
     application = (
@@ -205,10 +212,38 @@ def analyze_application(
             detail="Application not found"
         )
 
-    pipeline_run = run_analysis_pipeline(
-        db,
-        application
+    if find_active_run(db, application_id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Analysis already in progress for this application"
+        )
+
+    pipeline_run = create_pipeline_run(db, application)
+
+    background_tasks.add_task(
+        run_pipeline_job,
+        pipeline_run.id,
+        session_factory
     )
+
+    return pipeline_run
+
+
+@app.get(
+    "/pipeline-runs/{run_id}",
+    response_model=PipelineRunResponse
+)
+def get_pipeline_run(
+    run_id: UUID,
+    db: Session = Depends(get_db)
+):
+    pipeline_run = db.get(PipelineRun, run_id)
+
+    if pipeline_run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pipeline run not found"
+        )
 
     return pipeline_run
 

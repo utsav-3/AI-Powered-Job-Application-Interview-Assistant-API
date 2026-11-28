@@ -1,3 +1,5 @@
+import contextlib
+
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -32,7 +34,7 @@ def resolve_test_db_url(settings: Settings) -> str:
     return settings.test_database_url
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="session", autouse=True)
 def test_engine():
     import database
 
@@ -71,12 +73,15 @@ def db_session(test_engine):
 @pytest.fixture()
 def client(db_session):
     import main
-    from database import get_db
+    from database import get_db, get_session_factory
 
     def override():
         yield db_session
 
     main.app.dependency_overrides[get_db] = override
+    main.app.dependency_overrides[get_session_factory] = (
+        lambda: lambda: contextlib.nullcontext(db_session)
+    )
     try:
         with TestClient(main.app) as c:
             yield c

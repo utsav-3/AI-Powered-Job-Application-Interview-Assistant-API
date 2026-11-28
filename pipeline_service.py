@@ -1,5 +1,6 @@
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -22,6 +23,8 @@ from requirement_extraction import JOB_REQUIREMENTS_VERSION
 from skill_normalizer import canonical, normalize_key
 
 logger = logging.getLogger(__name__)
+
+STALE_AFTER = timedelta(minutes=15)
 
 PROMPT_VERSION = f"{JOB_REQUIREMENTS_VERSION}+{NARRATIVE_VERSION}"
 
@@ -66,6 +69,49 @@ def create_pipeline_run(db: Session, application: Application) -> PipelineRun:
     db.commit()
     db.refresh(pipeline_run)
     return pipeline_run
+
+
+def find_active_run(db: Session, application_id: UUID) -> PipelineRun | None:
+    active = (
+        db.query(PipelineRun)
+        .filter(
+            PipelineRun.application_id == application_id,
+            PipelineRun.status.in_(["PENDING", "RUNNING"]),
+        )
+        .order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc())
+        .all()
+    )
+    cutoff = datetime.now(timezone.utc) - STALE_AFTER
+    remaining = []
+    marked = False
+    for run in active:
+        created = run.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created < cutoff:
+            run.status = "FAILED"
+            run.error_message = "PipelineError: run went stale"
+            run.completed_at = datetime.now(timezone.utc)
+            marked = True
+        else:
+            remaining.append(run)
+    if marked:
+        db.commit()
+    return remaining[0] if remaining else None
+
+
+def run_pipeline_job(
+    run_id: UUID, session_factory: Callable[[], Session]
+) -> None:
+    try:
+        with session_factory() as db:
+            execute_pipeline_run(db, run_id)
+    except Exception as error:
+        logger.error(
+            "Background pipeline job %s crashed: %s",
+            run_id,
+            type(error).__name__,
+        )
 
 
 def run_analysis_pipeline(
