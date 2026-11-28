@@ -34,8 +34,6 @@ def build_application_context(
             "status": application.status,
         },
         "candidate": {
-            "name": user.name,
-            "email": user.email,
             "headline": profile.headline,
             "experience_summary": profile.experience_summary,
             "education": profile.education,
@@ -61,8 +59,6 @@ def build_analysis_prompt(context: dict) -> str:
 You are analyzing a job application.
 
 CANDIDATE
-Name: {candidate["name"]}
-Email: {candidate["email"]}
 Headline: {candidate["headline"]}
 
 EXPERIENCE
