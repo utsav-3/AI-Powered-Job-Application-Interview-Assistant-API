@@ -53,6 +53,8 @@ def test_analyzer_error_marks_both_failed(db_session):
 
     assert run.status == "FAILED"
     assert run.error_message == "GeminiError: boom"
+    assert run.completed_at is not None
+    assert run.current_step == "GENERATE_AI_ANALYSIS"
     analyses = _analyses(db_session, app)
     assert len(analyses) == 1
     assert analyses[0].status == "FAILED"
@@ -166,9 +168,7 @@ def test_missing_run_during_marking_raises_sanitized_error(db_session, monkeypat
     assert excinfo.value.__suppress_context__ is True
 
 
-def test_failure_is_logged_without_message(db_session, caplog, monkeypatch):
-    # alembic's fileConfig may have disabled existing loggers in this process
-    monkeypatch.setattr(pipeline_service.logger, "disabled", False)
+def test_failure_is_logged_without_message(db_session, caplog):
     app = _setup(db_session)
 
     def analyzer(prompt):

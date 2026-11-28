@@ -131,6 +131,8 @@ def run_analysis_pipeline(
             if run is None:
                 raise LookupError("pipeline run missing")
             run.status = "FAILED"
+            run.current_step = step
+            run.completed_at = datetime.now(timezone.utc)
             run.error_message = message
 
             if analysis_id is not None:
