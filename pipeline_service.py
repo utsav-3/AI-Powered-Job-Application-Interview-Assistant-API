@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -18,6 +19,8 @@ from models import (
     UserSkill,
 )
 from schemas import AIAnalysisResult
+
+logger = logging.getLogger(__name__)
 
 PROMPT_VERSION = "v1"
 
@@ -47,11 +50,13 @@ def run_analysis_pipeline(
     application_id = application.id
     user_id = application.user_id
     analysis_id = None
+    step = "START"
 
     try:
         pipeline_run.status = "RUNNING"
         pipeline_run.started_at = datetime.now(timezone.utc)
-        pipeline_run.current_step = "LOAD_CONTEXT"
+        step = "LOAD_CONTEXT"
+        pipeline_run.current_step = step
         db.commit()
 
         user = db.get(User, user_id)
@@ -71,7 +76,8 @@ def run_analysis_pipeline(
         )
         prompt = build_analysis_prompt(context)
 
-        pipeline_run.current_step = "GENERATE_AI_ANALYSIS"
+        step = "GENERATE_AI_ANALYSIS"
+        pipeline_run.current_step = step
         ai_analysis = AIAnalysis(
             application_id=application_id,
             status="RUNNING",
@@ -85,7 +91,8 @@ def run_analysis_pipeline(
 
         result = analyzer(prompt)
 
-        pipeline_run.current_step = "STORE_AI_ANALYSIS"
+        step = "STORE_AI_ANALYSIS"
+        pipeline_run.current_step = step
         ai_analysis.required_skills = result.required_skills
         ai_analysis.matched_skills = result.matched_skills
         ai_analysis.missing_skills = result.missing_skills
@@ -101,18 +108,38 @@ def run_analysis_pipeline(
 
     except Exception as error:
         db.rollback()
+        logger.error(
+            "Pipeline run %s failed at step %s: %s",
+            run_id,
+            step,
+            type(error).__name__,
+        )
         message = format_error(error)
 
-        run = db.get(PipelineRun, run_id)
-        run.status = "FAILED"
-        run.error_message = message
+        try:
+            run = db.get(PipelineRun, run_id)
+            if run is None:
+                raise LookupError("pipeline run missing")
+            run.status = "FAILED"
+            run.error_message = message
 
-        if analysis_id is not None:
-            analysis = db.get(AIAnalysis, analysis_id)
-            if analysis is not None:
-                analysis.status = "FAILED"
-                analysis.error_message = message
+            if analysis_id is not None:
+                analysis = db.get(AIAnalysis, analysis_id)
+                if analysis is not None:
+                    analysis.status = "FAILED"
+                    analysis.error_message = message
 
-        db.commit()
-        db.refresh(run)
-        return run
+            db.commit()
+            db.refresh(run)
+            return run
+        except Exception as marking_error:
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            logger.error(
+                "Could not mark pipeline run %s FAILED: %s",
+                run_id,
+                type(marking_error).__name__,
+            )
+            raise error
