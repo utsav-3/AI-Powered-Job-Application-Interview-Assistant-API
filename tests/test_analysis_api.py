@@ -52,8 +52,9 @@ def test_analysis_404_when_none_completed(client, db_session):
 def test_returns_latest_completed_and_latest_run(client, db_session):
     app = _app(db_session)
     old_run = _run(db_session, app, "COMPLETED", 0)
+    _analysis(db_session, app, "COMPLETED", -10, summary="older")
     done = _analysis(
-        db_session, app, "COMPLETED", 0, run_id=old_run.id,
+        db_session, app, "COMPLETED", 5, run_id=old_run.id,
         match_score=75.5, summary="ok",
     )
     _analysis(db_session, app, "FAILED", 10)
