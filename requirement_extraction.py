@@ -10,6 +10,7 @@ from skill_normalizer import variant_keys
 
 logger = logging.getLogger(__name__)
 
+MAX_NAME_LENGTH = 60  # longer or multi-line "skill names" are likely injected text
 JOB_REQUIREMENTS_VERSION = job_requirements_v1.VERSION
 
 _CHAR_MAP = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-"})
@@ -62,8 +63,13 @@ def extract_job_requirements(job_title: str, job_text: str, *, client=None) -> E
     def keep(items: list[JobRequirementItem]) -> list[JobRequirementItem]:
         kept = []
         for item in items:
-            if evidence_in_text(item.evidence, job_text) and name_in_evidence(
-                item.name, item.evidence
+            name = item.name.strip()
+            if (
+                len(name) <= MAX_NAME_LENGTH
+                and "\n" not in name
+                and "\r" not in name
+                and evidence_in_text(item.evidence, job_text)
+                and name_in_evidence(item.name, item.evidence)
             ):
                 kept.append(item)
             else:

@@ -25,7 +25,7 @@ Match score: {score}
 
 
 def _fmt(items: list[str]) -> str:
-    return ", ".join(items) if items else "none"
+    return ", ".join(one_line(i) for i in items) if items else "none"
 
 
 def render(

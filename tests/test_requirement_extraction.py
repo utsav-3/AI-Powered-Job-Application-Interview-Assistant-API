@@ -73,3 +73,12 @@ def test_evidence_must_support_name(name, evidence, job, kept):
     payload = {"required": [{"name": name, "evidence": evidence}], "preferred": []}
     result = extract_job_requirements("Dev", job, client=FakeClient([json.dumps(payload)]))
     assert bool(result.kept.required) is kept
+
+
+def test_overlong_names_dropped_sixty_kept():
+    for length, kept in [(61, False), (60, True)]:
+        name = "x" * length
+        job = f"We need {name} here."
+        payload = {"required": [{"name": name, "evidence": f"We need {name}"}], "preferred": []}
+        result = extract_job_requirements("Dev", job, client=FakeClient([json.dumps(payload)]))
+        assert bool(result.kept.required) is kept
