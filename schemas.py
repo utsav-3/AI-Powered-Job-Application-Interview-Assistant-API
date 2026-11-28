@@ -16,9 +16,9 @@ class ApplicationStatus(str, Enum):
 
 class ApplicationCreate(BaseModel):
     user_id: UUID
-    company_name: str
-    job_title: str
-    job_description: str
+    company_name: str = Field(max_length=150)
+    job_title: str = Field(max_length=150)
+    job_description: str = Field(max_length=20000)
 
 
 class ApplicationStatusUpdate(BaseModel):
@@ -56,7 +56,6 @@ class PipelineRunResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
-    
 
 
 class AnalysisResponse(BaseModel):
@@ -90,8 +89,8 @@ class JobRequirementItem(BaseModel):
 
 
 class JobRequirements(BaseModel):
-    required: list[JobRequirementItem]
-    preferred: list[JobRequirementItem]
+    required: list[JobRequirementItem] = Field(max_length=40)
+    preferred: list[JobRequirementItem] = Field(max_length=40)
 
 
 class Narrative(BaseModel):

@@ -19,7 +19,7 @@ from models import (
 )
 from narrative import NARRATIVE_VERSION
 from requirement_extraction import JOB_REQUIREMENTS_VERSION
-from skill_normalizer import canonical
+from skill_normalizer import canonical, normalize_key
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +37,24 @@ def format_error(e: Exception) -> str:
     ):
         return f"{type(e).__name__}: {str(e)[:200]}"
     return f"{type(e).__name__}: internal error"
+
+
+def _dedupe(items, exclude_keys: set, level: str):
+    """Canonicalize, drop duplicates (first wins) and keys in exclude_keys."""
+    names: list[str] = []
+    evidence: list[dict] = []
+    seen = set(exclude_keys)
+    for item in items:
+        name = canonical(item.name)
+        key = normalize_key(name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+        evidence.append(
+            {"skill": name, "evidence": item.evidence, "level": level}
+        )
+    return names, evidence
 
 
 def create_pipeline_run(db: Session, application: Application) -> PipelineRun:
@@ -136,8 +154,10 @@ def execute_pipeline_run(
         step = "MATCH_SKILLS"
         pipeline_run.current_step = step
         db.commit()
-        required = [canonical(i.name) for i in kept.required]
-        preferred = [canonical(i.name) for i in kept.preferred]
+        required, required_evidence = _dedupe(kept.required, set(), "required")
+        preferred, preferred_evidence = _dedupe(
+            kept.preferred, {normalize_key(n) for n in required}, "preferred"
+        )
         match_result = match(candidate_skills, required, preferred)
 
         step = "GENERATE_NARRATIVE"
@@ -156,18 +176,9 @@ def execute_pipeline_run(
         ai_analysis.match_score = (
             None if match_result.no_requirements else match_result.score
         )
-        ai_analysis.requirement_evidence = [
-            {
-                "skill": canonical(i.name),
-                "evidence": i.evidence,
-                "level": level,
-            }
-            for level, items in (
-                ("required", kept.required),
-                ("preferred", kept.preferred),
-            )
-            for i in items
-        ]
+        ai_analysis.requirement_evidence = (
+            required_evidence + preferred_evidence
+        )
         ai_analysis.interview_topics = story.interview_topics
         ai_analysis.summary = story.summary
         ai_analysis.status = "COMPLETED"

@@ -3,6 +3,7 @@ import json
 import pytest
 
 import gemini_service
+import pipeline_service
 from config import Settings
 from gemini_service import GeminiError
 from models import AIAnalysis, PipelineRun, Skill, UserSkill
@@ -100,31 +101,69 @@ def test_success_stores_deterministic_results(db_session):
     assert a.prompt_version == "job_requirements_v1+narrative_v1"
 
 
-def test_steps_run_in_order(db_session):
+def test_steps_run_in_order(db_session, monkeypatch):
     app = _setup(db_session)
     run = create_pipeline_run(db_session, app)
-    seen = {}
+    seen = []
 
     def current_step():
+        # Force a real re-read so intermediate commits are proven.
+        db_session.expire_all()
         return db_session.get(PipelineRun, run.id).current_step
 
     def extractor(title, text):
-        seen["extract"] = current_step()
+        seen.append(current_step())
         return STANDARD
 
+    real_match = pipeline_service.match
+
+    def spy_match(*args, **kw):
+        seen.append(current_step())
+        return real_match(*args, **kw)
+
     def narrator(*args):
-        seen["narrate"] = current_step()
+        seen.append(current_step())
         return NARRATIVE
 
+    monkeypatch.setattr(pipeline_service, "match", spy_match)
     done = execute_pipeline_run(
         db_session, run.id, extractor=extractor, narrator=narrator
     )
 
     assert done.status == "COMPLETED"
-    assert seen == {
-        "extract": "EXTRACT_JOB_REQUIREMENTS",
-        "narrate": "GENERATE_NARRATIVE",
-    }
+    assert seen == [
+        "EXTRACT_JOB_REQUIREMENTS",
+        "MATCH_SKILLS",
+        "GENERATE_NARRATIVE",
+    ]
+
+
+def test_duplicates_are_deduplicated(db_session):
+    app = _setup(db_session)
+    result = extraction(
+        required=["Postgres", "PostgreSQL", "Python"],
+        preferred=["python", "AWS"],
+    )
+    run = _run(db_session, app, extractor=extractor_of(result))
+
+    assert run.status == "COMPLETED"
+    (a,) = _analyses(db_session, app)
+    assert a.required_skills == ["PostgreSQL", "Python"]
+    assert a.preferred_skills == ["AWS"]
+    assert len(a.requirement_evidence) == 3
+    assert [e["level"] for e in a.requirement_evidence] == [
+        "required",
+        "required",
+        "preferred",
+    ]
+    assert float(a.match_score) == 100.0
+
+
+def test_execute_unknown_run_raises(db_session):
+    import uuid
+
+    with pytest.raises(PipelineError, match="Pipeline run not found"):
+        execute_pipeline_run(db_session, uuid.uuid4())
 
 
 def test_narrator_cannot_change_lists(db_session):
@@ -388,3 +427,10 @@ def test_unexpected_exception_message_is_generic(db_session):
     assert run.error_message == "Boom: internal error"
     assert _analyses(db_session, app)[0].error_message == "Boom: internal error"
     assert "secret resume text" not in run.error_message
+
+
+def test_oversized_requirements_rejected():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        JobRequirements(required=[item(f"s{i}") for i in range(41)], preferred=[])
