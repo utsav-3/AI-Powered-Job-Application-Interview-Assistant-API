@@ -4,7 +4,6 @@ from uuid import UUID
 
 from database import get_db
 from models import User, Application
-from schemas import ApplicationCreate, ApplicationResponse,  ApplicationStatusUpdate
 from pipeline_service import run_analysis_pipeline
 from schemas import   ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse
 
