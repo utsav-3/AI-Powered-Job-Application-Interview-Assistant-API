@@ -148,4 +148,4 @@ def run_analysis_pipeline(
                 run_id,
                 type(marking_error).__name__,
             )
-            raise error
+            raise RuntimeError(format_error(error)) from None

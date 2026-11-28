@@ -105,7 +105,7 @@ def _boom(prompt):
     raise GeminiError("boom")
 
 
-def test_marking_commit_failure_propagates_original_error(db_session, monkeypatch):
+def test_marking_commit_failure_raises_sanitized_error(db_session, monkeypatch):
     app = _setup(db_session)
     real_commit = db_session.commit
 
@@ -117,8 +117,11 @@ def test_marking_commit_failure_propagates_original_error(db_session, monkeypatc
         raise GeminiError("boom")
 
     try:
-        with pytest.raises(GeminiError, match="boom"):
+        with pytest.raises(RuntimeError) as excinfo:
             run_analysis_pipeline(db_session, app, analyzer=failing_analyzer)
+        assert str(excinfo.value) == format_error(GeminiError("boom"))
+        assert excinfo.value.__cause__ is None
+        assert excinfo.value.__suppress_context__ is True
     finally:
         monkeypatch.setattr(db_session, "commit", real_commit)
 
@@ -128,7 +131,7 @@ def test_marking_commit_failure_propagates_original_error(db_session, monkeypatc
     assert [a.status for a in _analyses(db_session, app)] == ["RUNNING"]
 
 
-def test_missing_run_during_marking_reraises_original(db_session, monkeypatch):
+def test_missing_run_during_marking_raises_sanitized_error(db_session, monkeypatch):
     app = _setup(db_session)
     real_get = db_session.get
 
@@ -142,8 +145,11 @@ def test_missing_run_during_marking_reraises_original(db_session, monkeypatch):
         )
         raise GeminiError("boom")
 
-    with pytest.raises(GeminiError, match="boom"):
+    with pytest.raises(RuntimeError) as excinfo:
         run_analysis_pipeline(db_session, app, analyzer=analyzer)
+    assert str(excinfo.value) == "GeminiError: boom"
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__suppress_context__ is True
 
 
 def test_failure_is_logged_without_message(db_session, caplog, monkeypatch):
