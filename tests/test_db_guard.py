@@ -14,3 +14,38 @@ def test_guard_rejects_same_as_live():
     s = Settings(database_url="postgresql://x/a", test_database_url="postgresql://x/a", gemini_api_key=None)
     with pytest.raises(RuntimeError, match="must differ"):
         resolve_test_db_url(s)
+
+
+def _s(live, test):
+    return Settings(database_url=live, test_database_url=test, gemini_api_key=None)
+
+
+def test_guard_rejects_driver_prefix_difference():
+    with pytest.raises(RuntimeError, match="must differ"):
+        resolve_test_db_url(
+            _s("postgresql://u:p@h:5432/db_test", "postgresql+psycopg2://u:p@h:5432/db_test")
+        )
+
+
+def test_guard_rejects_localhost_alias():
+    with pytest.raises(RuntimeError, match="must differ"):
+        resolve_test_db_url(
+            _s("postgresql://u:p@localhost:5432/x_test", "postgresql://u:p@127.0.0.1/x_test")
+        )
+
+
+def test_guard_rejects_non_test_name():
+    with pytest.raises(RuntimeError, match="must end with _test"):
+        resolve_test_db_url(_s("postgresql://u:p@h/live", "postgresql://u:p@h/scratch"))
+
+
+def test_guard_accepts_valid():
+    url = "postgresql://u:p@h/live_test"
+    assert resolve_test_db_url(_s("postgresql://u:p@h/live", url)) == url
+
+
+def test_session_local_is_bound_to_test_db(test_engine):
+    import database
+
+    assert database.SessionLocal().get_bind().url.database == test_engine.url.database
+    assert database.engine is test_engine
