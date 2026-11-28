@@ -1,12 +1,11 @@
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import narrative
 import requirement_extraction
 from requirement_extraction import ExtractionResult
-from schemas import JobRequirements, Narrative
-from datetime import datetime, timedelta, timezone
-
 from models import PipelineRun
+from schemas import JobRequirements, Narrative
 from tests.factories import make_application, make_profile, make_user
 
 EMPTY = JobRequirements(required=[], preferred=[])
@@ -71,10 +70,12 @@ def test_analyze_conflict_when_run_active(client, db_session, monkeypatch):
     user = make_user(db_session)
     app = make_application(db_session, user)
     _active_run(db_session, app, datetime.now(timezone.utc))
+    before = db_session.query(PipelineRun).count()
 
     resp = client.post(f"/applications/{app.id}/analyze")
 
     assert resp.status_code == 409
+    assert db_session.query(PipelineRun).count() == before
     assert (
         resp.json()["detail"] == "Analysis already in progress for this application"
     )
@@ -95,3 +96,34 @@ def test_stale_run_does_not_block(client, db_session, monkeypatch):
     assert old.status == "FAILED"
     assert old.error_message == "PipelineError: run went stale"
     assert old.completed_at is not None
+
+
+def test_unique_index_blocks_second_active_run(db_session):
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    import pipeline_service
+
+    user = make_user(db_session)
+    app = make_application(db_session, user)
+    _active_run(db_session, app, datetime.now(timezone.utc))
+    with pytest.raises(IntegrityError):
+        pipeline_service.create_pipeline_run(db_session, app)
+    db_session.rollback()
+
+
+def test_analyze_integrity_error_becomes_409(client, db_session, monkeypatch):
+    import main
+
+    _patch(monkeypatch)
+    user = make_user(db_session)
+    app = make_application(db_session, user)
+    _active_run(db_session, app, datetime.now(timezone.utc))
+    monkeypatch.setattr(main, "find_active_run", lambda db, app_id: None)
+
+    resp = client.post(f"/applications/{app.id}/analyze")
+
+    assert resp.status_code == 409
+    assert (
+        resp.json()["detail"] == "Analysis already in progress for this application"
+    )

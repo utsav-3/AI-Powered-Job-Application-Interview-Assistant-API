@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from collections.abc import Callable
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import gemini_service
@@ -214,6 +215,21 @@ def execute_pipeline_run(
         )
 
         step = "STORE_RESULTS"
+        # Lock the row and confirm a reaper has not failed this run meanwhile.
+        current_status = db.execute(
+            select(PipelineRun.status)
+            .where(PipelineRun.id == run_id)
+            .with_for_update()
+        ).scalar_one()
+        if current_status != "RUNNING":
+            db.rollback()
+            logger.warning(
+                "Pipeline run %s is no longer RUNNING; discarding results",
+                run_id,
+            )
+            run = db.get(PipelineRun, run_id)
+            db.refresh(run)
+            return run
         pipeline_run.current_step = step
         ai_analysis.required_skills = required
         ai_analysis.preferred_skills = preferred

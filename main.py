@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from uuid import UUID
 
@@ -212,13 +213,19 @@ def analyze_application(
             detail="Application not found"
         )
 
-    if find_active_run(db, application_id) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Analysis already in progress for this application"
-        )
+    in_progress = HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Analysis already in progress for this application"
+    )
 
-    pipeline_run = create_pipeline_run(db, application)
+    if find_active_run(db, application_id) is not None:
+        raise in_progress
+
+    try:
+        pipeline_run = create_pipeline_run(db, application)
+    except IntegrityError:
+        db.rollback()
+        raise in_progress
 
     background_tasks.add_task(
         run_pipeline_job,

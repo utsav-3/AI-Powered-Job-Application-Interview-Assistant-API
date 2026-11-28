@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Column, String, Text, DateTime, ForeignKey, Numeric
+from sqlalchemy import Column, String, Text, DateTime, ForeignKey, Numeric, Index, text
 from sqlalchemy.dialects.postgresql import UUID, ENUM, JSONB
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
@@ -274,6 +274,15 @@ class AIAnalysis(Base):
 class PipelineRun(Base):
 
     __tablename__ = "pipeline_runs"
+
+    __table_args__ = (
+        Index(
+            "uq_pipeline_runs_one_active",
+            "application_id",
+            unique=True,
+            postgresql_where=text("status IN ('PENDING', 'RUNNING')")
+        ),
+    )
 
     id = Column(
         UUID(as_uuid=True),

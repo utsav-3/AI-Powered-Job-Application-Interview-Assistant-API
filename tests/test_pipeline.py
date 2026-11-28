@@ -434,3 +434,42 @@ def test_oversized_requirements_rejected():
 
     with pytest.raises(ValidationError):
         JobRequirements(required=[item(f"s{i}") for i in range(41)], preferred=[])
+
+
+def test_reaped_run_is_not_overwritten_with_completed(db_session):
+    from sqlalchemy import text
+
+    user = make_user(db_session)
+    make_profile(db_session, user, headline="Dev")
+    app = make_application(db_session, user)
+    run = create_pipeline_run(db_session, app)
+
+    def reaping_narrator(*args):
+        db_session.execute(
+            text(
+                "UPDATE pipeline_runs SET status='FAILED', "
+                "error_message='PipelineError: run went stale' "
+                "WHERE id = :id"
+            ),
+            {"id": run.id},
+        )
+        db_session.commit()
+        return NARRATIVE
+
+    result = execute_pipeline_run(
+        db_session,
+        run.id,
+        extractor=extractor_of(STANDARD),
+        narrator=reaping_narrator,
+    )
+
+    assert result.status == "FAILED"
+    assert result.error_message == "PipelineError: run went stale"
+    analysis = (
+        db_session.query(AIAnalysis)
+        .filter(AIAnalysis.pipeline_run_id == run.id)
+        .one()
+    )
+    assert analysis.status != "COMPLETED"
+    assert analysis.summary is None
+    assert analysis.matched_skills is None
