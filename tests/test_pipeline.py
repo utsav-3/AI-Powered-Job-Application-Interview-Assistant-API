@@ -1,27 +1,65 @@
+import json
+
 import pytest
 
 import gemini_service
-import pipeline_service
 from config import Settings
 from gemini_service import GeminiError
-from models import AIAnalysis, PipelineRun
-from pipeline_service import PipelineError, format_error, run_analysis_pipeline
-from schemas import AIAnalysisResult
+from models import AIAnalysis, PipelineRun, Skill, UserSkill
+from pipeline_service import (
+    PipelineError,
+    create_pipeline_run,
+    execute_pipeline_run,
+    format_error,
+    run_analysis_pipeline,
+)
+from requirement_extraction import ExtractionResult, extract_job_requirements
+from schemas import JobRequirementItem, JobRequirements, Narrative
 from tests.factories import make_application, make_profile, make_user
+from tests.fakes import FakeClient
 
-FAKE = AIAnalysisResult(
-    required_skills=["Python"],
-    matched_skills=["Python"],
-    missing_skills=[],
-    interview_topics=["APIs"],
-    summary="Solid fit.",
+NARRATIVE = Narrative(summary="Solid fit.", interview_topics=["APIs"])
+
+
+def item(name):
+    return JobRequirementItem(name=name, evidence=f"We need {name}")
+
+
+def extraction(required=(), preferred=(), dropped=()):
+    kept = JobRequirements(
+        required=[item(n) for n in required],
+        preferred=[item(n) for n in preferred],
+    )
+    return ExtractionResult(
+        raw=kept, kept=kept, dropped=[item(n) for n in dropped]
+    )
+
+
+STANDARD = extraction(
+    required=["Python", "PostgreSQL", "Docker"],
+    preferred=["AWS"],
+    dropped=["Fluff"],
 )
 
 
-def _setup(db, with_profile=True):
+def extractor_of(result):
+    return lambda title, text: result
+
+
+def narrator_ok(*args):
+    return NARRATIVE
+
+
+def _setup(db, skills=("postgres", "python"), with_profile=True, **profile):
     user = make_user(db)
     if with_profile:
-        make_profile(db, user, headline="Dev")
+        make_profile(db, user, headline="Dev", **profile)
+    for name in skills:
+        skill = Skill(name=name)
+        db.add(skill)
+        db.flush()
+        db.add(UserSkill(user_id=user.id, skill_id=skill.id))
+    db.flush()
     return make_application(db, user)
 
 
@@ -29,46 +67,205 @@ def _analyses(db, app):
     return db.query(AIAnalysis).filter(AIAnalysis.application_id == app.id).all()
 
 
-def test_success_marks_both_completed(db_session):
+def _run(db, app, extractor=None, narrator=narrator_ok):
+    return run_analysis_pipeline(
+        db, app, extractor=extractor or extractor_of(STANDARD), narrator=narrator
+    )
+
+
+def test_success_stores_deterministic_results(db_session):
     app = _setup(db_session)
-    run = run_analysis_pipeline(db_session, app, analyzer=lambda p: FAKE)
+    run = _run(db_session, app)
 
     assert run.status == "COMPLETED"
-    assert run.current_step == "STORE_AI_ANALYSIS"
+    assert run.current_step == "STORE_RESULTS"
     assert run.completed_at is not None
-    analyses = _analyses(db_session, app)
-    assert len(analyses) == 1
-    assert analyses[0].status == "COMPLETED"
-    assert analyses[0].summary == FAKE.summary
-    assert analyses[0].pipeline_run_id == run.id
+    (a,) = _analyses(db_session, app)
+    assert a.status == "COMPLETED"
+    assert a.pipeline_run_id == run.id
+    assert a.required_skills == ["Python", "PostgreSQL", "Docker"]
+    assert a.matched_skills == ["Python", "PostgreSQL"]
+    assert a.missing_skills == ["Docker"]
+    assert a.preferred_skills == ["AWS"]
+    assert float(a.match_score) == 66.67
+    assert len(a.requirement_evidence) == 4
+    assert a.requirement_evidence[0] == {
+        "skill": "Python",
+        "evidence": "We need Python",
+        "level": "required",
+    }
+    assert a.requirement_evidence[3]["level"] == "preferred"
+    assert a.summary == "Solid fit."
+    assert a.interview_topics == ["APIs"]
+    assert a.prompt_version == "job_requirements_v1+narrative_v1"
 
 
-def test_analyzer_error_marks_both_failed(db_session):
+def test_steps_run_in_order(db_session):
+    app = _setup(db_session)
+    run = create_pipeline_run(db_session, app)
+    seen = {}
+
+    def current_step():
+        return db_session.get(PipelineRun, run.id).current_step
+
+    def extractor(title, text):
+        seen["extract"] = current_step()
+        return STANDARD
+
+    def narrator(*args):
+        seen["narrate"] = current_step()
+        return NARRATIVE
+
+    done = execute_pipeline_run(
+        db_session, run.id, extractor=extractor, narrator=narrator
+    )
+
+    assert done.status == "COMPLETED"
+    assert seen == {
+        "extract": "EXTRACT_JOB_REQUIREMENTS",
+        "narrate": "GENERATE_NARRATIVE",
+    }
+
+
+def test_narrator_cannot_change_lists(db_session):
     app = _setup(db_session)
 
-    def boom(prompt):
+    def narrator(*args):
+        return Narrative(
+            summary="You know Docker and Kubernetes.",
+            interview_topics=["Docker"],
+        )
+
+    _run(db_session, app, narrator=narrator)
+    (a,) = _analyses(db_session, app)
+    assert a.matched_skills == ["Python", "PostgreSQL"]
+    assert a.missing_skills == ["Docker"]
+
+
+def test_narrator_receives_no_resume_text(db_session):
+    app = _setup(db_session, resume_text="SECRET-RESUME")
+    received = []
+
+    def narrator(*args):
+        received.extend(args)
+        return NARRATIVE
+
+    _run(db_session, app, narrator=narrator)
+
+    assert received
+    for arg in received:
+        assert "SECRET-RESUME" not in repr(arg)
+
+
+def test_invented_requirement_never_matched(db_session):
+    app = _setup(db_session, skills=("python", "kubernetes"))
+    app.job_description = "We need Python experience for this role."
+    db_session.flush()
+    payload = json.dumps(
+        {
+            "required": [
+                {"name": "Python", "evidence": "need Python experience"},
+                {"name": "Kubernetes", "evidence": "run Kubernetes clusters"},
+            ],
+            "preferred": [],
+        }
+    )
+    fake = FakeClient([payload])
+
+    run = _run(
+        db_session,
+        app,
+        extractor=lambda t, j: extract_job_requirements(t, j, client=fake),
+    )
+
+    assert run.status == "COMPLETED"
+    (a,) = _analyses(db_session, app)
+    assert "Kubernetes" not in a.required_skills
+    assert "Kubernetes" not in a.matched_skills
+    assert a.required_skills == ["Python"]
+
+
+def test_no_requirements_completes_with_null_score(db_session):
+    app = _setup(db_session)
+    run = _run(db_session, app, extractor=extractor_of(extraction()))
+
+    assert run.status == "COMPLETED"
+    (a,) = _analyses(db_session, app)
+    assert a.match_score is None
+    assert a.required_skills == []
+    assert a.requirement_evidence == []
+
+
+def test_zero_candidate_skills_all_missing(db_session):
+    app = _setup(db_session, skills=())
+    run = _run(db_session, app)
+
+    assert run.status == "COMPLETED"
+    (a,) = _analyses(db_session, app)
+    assert a.matched_skills == []
+    assert a.missing_skills == ["Python", "PostgreSQL", "Docker"]
+    assert float(a.match_score) == 0.0
+
+
+def test_missing_profile_still_completes(db_session):
+    app = _setup(db_session, with_profile=False)
+    run = _run(db_session, app)
+
+    assert run.status == "COMPLETED"
+    assert _analyses(db_session, app)[0].status == "COMPLETED"
+
+
+def test_extractor_gemini_error_fails_at_extract_step(db_session):
+    app = _setup(db_session)
+
+    def boom(title, text):
         raise GeminiError("boom")
 
-    run = run_analysis_pipeline(db_session, app, analyzer=boom)
+    run = _run(db_session, app, extractor=boom)
 
     assert run.status == "FAILED"
     assert run.error_message == "GeminiError: boom"
     assert run.completed_at is not None
-    assert run.current_step == "GENERATE_AI_ANALYSIS"
-    analyses = _analyses(db_session, app)
-    assert len(analyses) == 1
-    assert analyses[0].status == "FAILED"
-    assert analyses[0].error_message == "GeminiError: boom"
-    assert not [a for a in analyses if a.status == "RUNNING"]
+    assert run.current_step == "EXTRACT_JOB_REQUIREMENTS"
+    (a,) = _analyses(db_session, app)
+    assert a.status == "FAILED"
+    assert a.error_message == "GeminiError: boom"
 
 
-def test_missing_profile_fails_before_analysis(db_session):
-    app = _setup(db_session, with_profile=False)
-    run = run_analysis_pipeline(db_session, app, analyzer=lambda p: FAKE)
+def test_narrator_error_fails_at_narrative_step(db_session):
+    app = _setup(db_session)
+
+    def boom(*args):
+        raise GeminiError("narrate boom")
+
+    run = _run(db_session, app, narrator=boom)
 
     assert run.status == "FAILED"
-    assert "User profile not found" in run.error_message
-    assert _analyses(db_session, app) == []
+    assert run.current_step == "GENERATE_NARRATIVE"
+    assert run.error_message == "GeminiError: narrate boom"
+    (a,) = _analyses(db_session, app)
+    assert a.status == "FAILED"
+    assert a.matched_skills is None
+
+
+def test_execute_non_pending_run_is_noop(db_session, caplog):
+    app = _setup(db_session)
+    run = _run(db_session, app)
+    assert run.status == "COMPLETED"
+    called = []
+
+    with caplog.at_level("WARNING", logger="pipeline_service"):
+        again = execute_pipeline_run(
+            db_session,
+            run.id,
+            extractor=lambda t, j: called.append(1),
+            narrator=narrator_ok,
+        )
+
+    assert again.status == "COMPLETED"
+    assert called == []
+    assert str(run.id) in caplog.text
+    assert len(_analyses(db_session, app)) == 1
 
 
 def test_missing_api_key_fails_cleanly(db_session, monkeypatch):
@@ -88,17 +285,16 @@ def test_missing_api_key_fails_cleanly(db_session, monkeypatch):
 
     assert run.status == "FAILED"
     assert "GEMINI_API_KEY is not configured" in run.error_message
-    analyses = _analyses(db_session, app)
-    assert [a.status for a in analyses] == ["FAILED"]
+    assert [a.status for a in _analyses(db_session, app)] == ["FAILED"]
 
 
 def test_error_message_truncated(db_session):
     app = _setup(db_session)
 
-    def boom(prompt):
+    def boom(title, text):
         raise PipelineError("x" * 1000)
 
-    run = run_analysis_pipeline(db_session, app, analyzer=boom)
+    run = _run(db_session, app, extractor=boom)
 
     assert run.error_message == "PipelineError: " + "x" * 200
     assert format_error(PipelineError("y" * 1000)) == "PipelineError: " + "y" * 200
@@ -107,25 +303,21 @@ def test_error_message_truncated(db_session):
 def test_plain_valueerror_from_library_is_generic(db_session):
     app = _setup(db_session)
 
-    def analyzer(prompt):
+    def extractor(title, text):
         raise ValueError("secret resume text")
 
-    run = run_analysis_pipeline(db_session, app, analyzer=analyzer)
+    run = _run(db_session, app, extractor=extractor)
 
     assert run.error_message == "ValueError: internal error"
     assert "secret resume text" not in run.error_message
     assert _analyses(db_session, app)[0].error_message == "ValueError: internal error"
 
 
-def _boom(prompt):
-    raise GeminiError("boom")
-
-
 def test_marking_commit_failure_raises_sanitized_error(db_session, monkeypatch):
     app = _setup(db_session)
     real_commit = db_session.commit
 
-    def failing_analyzer(prompt):
+    def failing_extractor(title, text):
         def bad_commit():
             raise RuntimeError("db down")
 
@@ -134,14 +326,13 @@ def test_marking_commit_failure_raises_sanitized_error(db_session, monkeypatch):
 
     try:
         with pytest.raises(PipelineError) as excinfo:
-            run_analysis_pipeline(db_session, app, analyzer=failing_analyzer)
+            _run(db_session, app, extractor=failing_extractor)
         assert str(excinfo.value) == format_error(GeminiError("boom"))
         assert excinfo.value.__cause__ is None
         assert excinfo.value.__suppress_context__ is True
     finally:
         monkeypatch.setattr(db_session, "commit", real_commit)
 
-    # nothing half-written: the FAILED marking was rolled back
     runs = db_session.query(PipelineRun).filter_by(application_id=app.id).all()
     assert [r.status for r in runs] == ["RUNNING"]
     assert [a.status for a in _analyses(db_session, app)] == ["RUNNING"]
@@ -151,7 +342,7 @@ def test_missing_run_during_marking_raises_sanitized_error(db_session, monkeypat
     app = _setup(db_session)
     real_get = db_session.get
 
-    def analyzer(prompt):
+    def extractor(title, text):
         monkeypatch.setattr(
             db_session,
             "get",
@@ -162,7 +353,7 @@ def test_missing_run_during_marking_raises_sanitized_error(db_session, monkeypat
         raise GeminiError("boom")
 
     with pytest.raises(PipelineError) as excinfo:
-        run_analysis_pipeline(db_session, app, analyzer=analyzer)
+        _run(db_session, app, extractor=extractor)
     assert str(excinfo.value) == "GeminiError: boom"
     assert excinfo.value.__cause__ is None
     assert excinfo.value.__suppress_context__ is True
@@ -171,15 +362,15 @@ def test_missing_run_during_marking_raises_sanitized_error(db_session, monkeypat
 def test_failure_is_logged_without_message(db_session, caplog):
     app = _setup(db_session)
 
-    def analyzer(prompt):
+    def extractor(title, text):
         raise ValueError("SECRET-RESUME-TEXT")
 
     with caplog.at_level("ERROR", logger="pipeline_service"):
-        run_analysis_pipeline(db_session, app, analyzer=analyzer)
+        _run(db_session, app, extractor=extractor)
 
     text = caplog.text
     assert "ValueError" in text
-    assert "GENERATE_AI_ANALYSIS" in text
+    assert "EXTRACT_JOB_REQUIREMENTS" in text
     assert "SECRET-RESUME-TEXT" not in text
 
 
@@ -189,12 +380,11 @@ def test_unexpected_exception_message_is_generic(db_session):
 
     app = _setup(db_session)
 
-    def analyzer(prompt):
+    def extractor(title, text):
         raise Boom("secret resume text")
 
-    run = run_analysis_pipeline(db_session, app, analyzer=analyzer)
+    run = _run(db_session, app, extractor=extractor)
 
     assert run.error_message == "Boom: internal error"
-    analyses = _analyses(db_session, app)
-    assert analyses[0].error_message == "Boom: internal error"
+    assert _analyses(db_session, app)[0].error_message == "Boom: internal error"
     assert "secret resume text" not in run.error_message

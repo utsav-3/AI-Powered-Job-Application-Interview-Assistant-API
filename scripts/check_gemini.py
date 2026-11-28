@@ -3,32 +3,23 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from gemini_service import analyze_application
+from requirement_extraction import extract_job_requirements
 
-
-prompt = """
-Analyze this job:
-
-Python Backend Developer
-
+JOB_TITLE = "Python Backend Developer"
+JOB_TEXT = """
 Requirements:
 - Python
 - FastAPI
 - PostgreSQL
 - REST APIs
+
+Nice to have:
 - Docker
-
-Return:
-- required_skills
-- matched_skills
-- missing_skills
-- interview_topics
-- summary
-
-Use only the information provided.
 """
 
-result = analyze_application(prompt)
+result = extract_job_requirements(JOB_TITLE, JOB_TEXT)
 
 print("\n===== GEMINI RESULT =====")
-print(result.model_dump_json(indent=2))
+print("kept required:", [i.name for i in result.kept.required])
+print("kept preferred:", [i.name for i in result.kept.preferred])
+print("dropped:", [i.name for i in result.dropped])

@@ -1,28 +1,29 @@
 import logging
 from datetime import datetime, timezone
-from typing import Callable
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
 import gemini_service
+import narrative
+import requirement_extraction
 from config import ConfigError, get_settings
-from context_builder import (
-    build_analysis_prompt,
-    build_application_context,
-)
+from matching import match
 from models import (
     AIAnalysis,
     Application,
     PipelineRun,
+    Skill,
     User,
-    UserProfile,
     UserSkill,
 )
-from schemas import AIAnalysisResult
+from narrative import NARRATIVE_VERSION
+from requirement_extraction import JOB_REQUIREMENTS_VERSION
+from skill_normalizer import canonical
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = f"{JOB_REQUIREMENTS_VERSION}+{NARRATIVE_VERSION}"
 
 
 class PipelineError(Exception):
@@ -38,15 +39,7 @@ def format_error(e: Exception) -> str:
     return f"{type(e).__name__}: internal error"
 
 
-def run_analysis_pipeline(
-    db: Session,
-    application: Application,
-    analyzer: Callable[[str], AIAnalysisResult] | None = None,
-) -> PipelineRun:
-    # Resolved at call time so tests can monkeypatch the real default.
-    if analyzer is None:
-        analyzer = gemini_service.analyze_application
-
+def create_pipeline_run(db: Session, application: Application) -> PipelineRun:
     pipeline_run = PipelineRun(
         application_id=application.id,
         status="PENDING",
@@ -54,10 +47,47 @@ def run_analysis_pipeline(
     db.add(pipeline_run)
     db.commit()
     db.refresh(pipeline_run)
+    return pipeline_run
 
-    run_id = pipeline_run.id
-    application_id = application.id
-    user_id = application.user_id
+
+def run_analysis_pipeline(
+    db: Session,
+    application: Application,
+    *,
+    extractor=None,
+    narrator=None,
+) -> PipelineRun:
+    pipeline_run = create_pipeline_run(db, application)
+    return execute_pipeline_run(
+        db, pipeline_run.id, extractor=extractor, narrator=narrator
+    )
+
+
+def execute_pipeline_run(
+    db: Session,
+    run_id: UUID,
+    *,
+    extractor=None,
+    narrator=None,
+) -> PipelineRun:
+    # Resolved at call time so tests can monkeypatch the real defaults.
+    if extractor is None:
+        extractor = requirement_extraction.extract_job_requirements
+    if narrator is None:
+        narrator = narrative.generate_narrative
+
+    pipeline_run = db.get(PipelineRun, run_id)
+    if pipeline_run is None:
+        raise PipelineError("Pipeline run not found")
+    if pipeline_run.status != "PENDING":
+        logger.warning(
+            "Pipeline run %s is %s, not PENDING; skipping",
+            run_id,
+            pipeline_run.status,
+        )
+        return pipeline_run
+
+    application_id = pipeline_run.application_id
     analysis_id = None
     step = "START"
 
@@ -68,24 +98,25 @@ def run_analysis_pipeline(
         pipeline_run.current_step = step
         db.commit()
 
-        user = db.get(User, user_id)
+        application = db.get(Application, application_id)
+        if application is None:
+            raise PipelineError("Application not found")
+        user = db.get(User, application.user_id)
         if user is None:
             raise PipelineError("Application owner not found")
 
-        profile = db.get(UserProfile, user_id)
-        if profile is None:
-            raise PipelineError("User profile not found")
+        candidate_skills = [
+            name
+            for (name,) in db.query(Skill.name)
+            .join(UserSkill, UserSkill.skill_id == Skill.id)
+            .filter(UserSkill.user_id == user.id)
+            .all()
+        ]
+        job_title = application.job_title
+        company_name = application.company_name
+        job_text = application.job_description
 
-        user_skills = (
-            db.query(UserSkill).filter(UserSkill.user_id == user.id).all()
-        )
-
-        context = build_application_context(
-            application, user, profile, user_skills
-        )
-        prompt = build_analysis_prompt(context)
-
-        step = "GENERATE_AI_ANALYSIS"
+        step = "EXTRACT_JOB_REQUIREMENTS"
         pipeline_run.current_step = step
         ai_analysis = AIAnalysis(
             application_id=application_id,
@@ -99,15 +130,46 @@ def run_analysis_pipeline(
         db.refresh(ai_analysis)
         analysis_id = ai_analysis.id
 
-        result = analyzer(prompt)
+        extraction = extractor(job_title, job_text)
+        kept = extraction.kept
 
-        step = "STORE_AI_ANALYSIS"
+        step = "MATCH_SKILLS"
         pipeline_run.current_step = step
-        ai_analysis.required_skills = result.required_skills
-        ai_analysis.matched_skills = result.matched_skills
-        ai_analysis.missing_skills = result.missing_skills
-        ai_analysis.interview_topics = result.interview_topics
-        ai_analysis.summary = result.summary
+        db.commit()
+        required = [canonical(i.name) for i in kept.required]
+        preferred = [canonical(i.name) for i in kept.preferred]
+        match_result = match(candidate_skills, required, preferred)
+
+        step = "GENERATE_NARRATIVE"
+        pipeline_run.current_step = step
+        db.commit()
+        story = narrator(
+            job_title, company_name, job_text, required, preferred, match_result
+        )
+
+        step = "STORE_RESULTS"
+        pipeline_run.current_step = step
+        ai_analysis.required_skills = required
+        ai_analysis.preferred_skills = preferred
+        ai_analysis.matched_skills = match_result.matched
+        ai_analysis.missing_skills = match_result.missing
+        ai_analysis.match_score = (
+            None if match_result.no_requirements else match_result.score
+        )
+        ai_analysis.requirement_evidence = [
+            {
+                "skill": canonical(i.name),
+                "evidence": i.evidence,
+                "level": level,
+            }
+            for level, items in (
+                ("required", kept.required),
+                ("preferred", kept.preferred),
+            )
+            for i in items
+        ]
+        ai_analysis.interview_topics = story.interview_topics
+        ai_analysis.summary = story.summary
         ai_analysis.status = "COMPLETED"
 
         pipeline_run.status = "COMPLETED"

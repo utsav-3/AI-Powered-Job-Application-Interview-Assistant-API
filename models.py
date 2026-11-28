@@ -186,7 +186,8 @@ class AIAnalysis(Base):
             ondelete="SET NULL",
             name="fk_ai_analysis_pipeline_run"
         ),
-        nullable=True
+        nullable=True,
+        index=True
     )
 
     status = Column(
@@ -208,6 +209,16 @@ class AIAnalysis(Base):
     )
 
     required_skills = Column(
+        JSONB,
+        nullable=True
+    )
+
+    preferred_skills = Column(
+        JSONB,
+        nullable=True
+    )
+
+    requirement_evidence = Column(
         JSONB,
         nullable=True
     )

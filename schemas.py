@@ -57,12 +57,6 @@ class PipelineRunResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
     
-class AIAnalysisResult(BaseModel):
-    required_skills: list[str]
-    matched_skills: list[str]
-    missing_skills: list[str]
-    interview_topics: list[str]
-    summary: str
 
 
 class AnalysisResponse(BaseModel):
@@ -72,9 +66,11 @@ class AnalysisResponse(BaseModel):
     status: str
     match_score: float | None
     required_skills: list[str] | None
+    preferred_skills: list[str] | None
     matched_skills: list[str] | None
     missing_skills: list[str] | None
     interview_topics: list[str] | None
+    requirement_evidence: list[dict] | None
     summary: str | None
     model_name: str | None
     prompt_version: str | None

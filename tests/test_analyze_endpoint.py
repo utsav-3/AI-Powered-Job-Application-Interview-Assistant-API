@@ -1,20 +1,23 @@
 import uuid
 
-import gemini_service
-from schemas import AIAnalysisResult
+import narrative
+import requirement_extraction
+from requirement_extraction import ExtractionResult
+from schemas import JobRequirements, Narrative
 from tests.factories import make_application, make_profile, make_user
 
-FAKE = AIAnalysisResult(
-    required_skills=["Python"],
-    matched_skills=["Python"],
-    missing_skills=[],
-    interview_topics=["APIs"],
-    summary="Solid fit.",
-)
+EMPTY = JobRequirements(required=[], preferred=[])
+EXTRACTION = ExtractionResult(raw=EMPTY, kept=EMPTY, dropped=[])
+NARRATIVE = Narrative(summary="Solid fit.", interview_topics=["APIs"])
 
 
 def test_analyze_returns_completed_run(client, db_session, monkeypatch):
-    monkeypatch.setattr(gemini_service, "analyze_application", lambda p: FAKE)
+    monkeypatch.setattr(
+        requirement_extraction,
+        "extract_job_requirements",
+        lambda title, text: EXTRACTION,
+    )
+    monkeypatch.setattr(narrative, "generate_narrative", lambda *args: NARRATIVE)
     user = make_user(db_session)
     make_profile(db_session, user, headline="Dev")
     app = make_application(db_session, user)
