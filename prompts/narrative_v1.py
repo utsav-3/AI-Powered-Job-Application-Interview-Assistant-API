@@ -1,4 +1,4 @@
-from prompts import wrap_untrusted
+from prompts import one_line, wrap_untrusted
 
 VERSION = "narrative_v1"
 
@@ -41,8 +41,8 @@ def render(
     score: float | None,
 ) -> str:
     return _TEMPLATE.format(
-        job_title=job_title,
-        company_name=company_name,
+        job_title=one_line(job_title),
+        company_name=one_line(company_name),
         required=_fmt(required),
         preferred=_fmt(preferred),
         matched=_fmt(matched),
