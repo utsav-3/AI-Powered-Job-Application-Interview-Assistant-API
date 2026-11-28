@@ -2,7 +2,7 @@ from datetime import datetime
 from uuid import UUID
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ApplicationStatus(str, Enum):
@@ -86,3 +86,18 @@ class AnalysisResponse(BaseModel):
 class ApplicationAnalysisResponse(BaseModel):
     analysis: AnalysisResponse
     latest_run: PipelineRunResponse | None
+
+
+class JobRequirementItem(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    evidence: str = Field(min_length=1, max_length=500)
+
+
+class JobRequirements(BaseModel):
+    required: list[JobRequirementItem]
+    preferred: list[JobRequirementItem]
+
+
+class Narrative(BaseModel):
+    summary: str = Field(max_length=2000)
+    interview_topics: list[str] = Field(max_length=15)
