@@ -86,6 +86,7 @@ def run_analysis_pipeline(
         pipeline_run.current_step = step
         ai_analysis = AIAnalysis(
             application_id=application_id,
+            pipeline_run_id=run_id,
             status="RUNNING",
             model_name=get_settings().gemini_model,
             prompt_version=PROMPT_VERSION,

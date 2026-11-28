@@ -179,6 +179,16 @@ class AIAnalysis(Base):
         nullable=False
     )
 
+    pipeline_run_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "pipeline_runs.id",
+            ondelete="SET NULL",
+            name="fk_ai_analysis_pipeline_run"
+        ),
+        nullable=True
+    )
+
     status = Column(
         ENUM(
             "PENDING",

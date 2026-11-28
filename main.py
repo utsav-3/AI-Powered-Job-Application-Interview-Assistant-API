@@ -3,9 +3,9 @@ from sqlalchemy.orm import Session
 from uuid import UUID
 
 from database import get_db
-from models import User, Application
+from models import User, Application, AIAnalysis, PipelineRun
 from pipeline_service import run_analysis_pipeline
-from schemas import   ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse
+from schemas import   ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse
 
 
 app = FastAPI(
@@ -211,3 +211,45 @@ def analyze_application(
     )
 
     return pipeline_run
+
+
+@app.get(
+    "/applications/{application_id}/analysis",
+    response_model=ApplicationAnalysisResponse
+)
+def get_application_analysis(
+    application_id: UUID,
+    db: Session = Depends(get_db)
+):
+    application = db.get(Application, application_id)
+
+    if application is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Application not found"
+        )
+
+    analysis = (
+        db.query(AIAnalysis)
+        .filter(
+            AIAnalysis.application_id == application_id,
+            AIAnalysis.status == "COMPLETED"
+        )
+        .order_by(AIAnalysis.created_at.desc(), AIAnalysis.id.desc())
+        .first()
+    )
+
+    if analysis is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No completed analysis for this application"
+        )
+
+    latest_run = (
+        db.query(PipelineRun)
+        .filter(PipelineRun.application_id == application_id)
+        .order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc())
+        .first()
+    )
+
+    return {"analysis": analysis, "latest_run": latest_run}

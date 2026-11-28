@@ -40,6 +40,7 @@ def test_success_marks_both_completed(db_session):
     assert len(analyses) == 1
     assert analyses[0].status == "COMPLETED"
     assert analyses[0].summary == FAKE.summary
+    assert analyses[0].pipeline_run_id == run.id
 
 
 def test_analyzer_error_marks_both_failed(db_session):
