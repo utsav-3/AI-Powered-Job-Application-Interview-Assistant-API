@@ -25,14 +25,14 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _unescape(text: str) -> str:
+def unescape_evidence(text: str) -> str:
     return text.replace("&lt;", "<").replace("&gt;", ">")
 
 
 def evidence_in_text(evidence: str, job_text: str) -> bool:
     """True if the quote appears in the job text (ignoring case, spacing, fancy quotes/dashes)."""
     # The model may quote the escaped text it was shown, so undo the escaping.
-    needle = _normalize(_unescape(evidence))
+    needle = _normalize(unescape_evidence(evidence))
     if len(needle) < 3:
         return False
     return needle in _normalize(job_text)
@@ -40,9 +40,9 @@ def evidence_in_text(evidence: str, job_text: str) -> bool:
 
 def name_in_evidence(name: str, evidence: str) -> bool:
     """True if the skill (or an alias) appears in the quote as a whole term."""
-    text = _normalize(_unescape(evidence))
+    text = _normalize(unescape_evidence(evidence))
     for key in variant_keys(name):
-        if key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", text):
+        if key and re.search(rf"(?<!\w){re.escape(key)}(?![\w+#])", text):
             return True
     return False
 

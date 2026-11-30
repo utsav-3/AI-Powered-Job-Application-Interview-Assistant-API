@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from collections.abc import Callable
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 import gemini_service
@@ -20,7 +20,7 @@ from models import (
     UserSkill,
 )
 from narrative import NARRATIVE_VERSION
-from requirement_extraction import JOB_REQUIREMENTS_VERSION
+from requirement_extraction import JOB_REQUIREMENTS_VERSION, unescape_evidence
 from skill_normalizer import canonical, normalize_key
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def _dedupe(items, exclude_keys: set, level: str):
         seen.add(key)
         names.append(name)
         evidence.append(
-            {"skill": name, "evidence": item.evidence, "level": level}
+            {"skill": name, "evidence": unescape_evidence(item.evidence), "level": level}
         )
     return names, evidence
 
@@ -72,6 +72,46 @@ def create_pipeline_run(db: Session, application: Application) -> PipelineRun:
     return pipeline_run
 
 
+STALE_MESSAGE = "PipelineError: run went stale"
+
+
+def reap_if_stale(
+    db: Session, run: PipelineRun, now: datetime | None = None
+) -> bool:
+    """Fail a PENDING/RUNNING run older than STALE_AFTER. True if reaped."""
+    if run.status not in ("PENDING", "RUNNING"):
+        return False
+    now = now or datetime.now(timezone.utc)
+    created = run.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if created >= now - STALE_AFTER:
+        return False
+    result = db.execute(
+        update(PipelineRun)
+        .where(
+            PipelineRun.id == run.id,
+            PipelineRun.status.in_(["PENDING", "RUNNING"]),
+        )
+        .values(
+            status="FAILED", error_message=STALE_MESSAGE, completed_at=now
+        )
+    )
+    reaped = result.rowcount == 1
+    if reaped:
+        db.execute(
+            update(AIAnalysis)
+            .where(
+                AIAnalysis.pipeline_run_id == run.id,
+                AIAnalysis.status.notin_(["COMPLETED", "FAILED"]),
+            )
+            .values(status="FAILED", error_message=STALE_MESSAGE)
+        )
+    db.commit()
+    db.refresh(run)
+    return reaped
+
+
 def find_active_run(db: Session, application_id: UUID) -> PipelineRun | None:
     active = (
         db.query(PipelineRun)
@@ -82,23 +122,13 @@ def find_active_run(db: Session, application_id: UUID) -> PipelineRun | None:
         .order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc())
         .all()
     )
-    cutoff = datetime.now(timezone.utc) - STALE_AFTER
-    remaining = []
-    marked = False
+    now = datetime.now(timezone.utc)
     for run in active:
-        created = run.created_at
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=timezone.utc)
-        if created < cutoff:
-            run.status = "FAILED"
-            run.error_message = "PipelineError: run went stale"
-            run.completed_at = datetime.now(timezone.utc)
-            marked = True
-        else:
-            remaining.append(run)
-    if marked:
-        db.commit()
-    return remaining[0] if remaining else None
+        reap_if_stale(db, run, now)
+    for run in active:
+        if run.status in ("PENDING", "RUNNING"):
+            return run
+    return None
 
 
 def run_pipeline_job(
@@ -227,6 +257,15 @@ def execute_pipeline_run(
                 "Pipeline run %s is no longer RUNNING; discarding results",
                 run_id,
             )
+            db.execute(
+                update(AIAnalysis)
+                .where(
+                    AIAnalysis.id == analysis_id,
+                    AIAnalysis.status.notin_(["COMPLETED", "FAILED"]),
+                )
+                .values(status="FAILED", error_message=STALE_MESSAGE)
+            )
+            db.commit()
             run = db.get(PipelineRun, run_id)
             db.refresh(run)
             return run

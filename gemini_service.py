@@ -137,5 +137,3 @@ def generate_structured(prompt: str, schema: type[T], *, client=None) -> T:
         return schema.model_validate_json(text)
     except ValidationError:
         raise GeminiError("Gemini returned invalid structured output") from None
-
-

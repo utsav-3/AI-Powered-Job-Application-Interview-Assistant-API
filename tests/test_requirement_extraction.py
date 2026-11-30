@@ -67,6 +67,11 @@ def test_evidence_unescapes_angle_brackets():
         ("PostgreSQL", "Postgres experience required", "Postgres experience required.", True),
         ("Java", "JavaScript developers", "JavaScript developers wanted", False),
         ("Machine Learning", "build ML models", "You will build ML models.", True),
+        ("C", "C++ experience", "C++ experience", False),
+        ("C", "Strong C# skills", "Strong C# skills", False),
+        ("C", "C/C++", "C/C++", True),
+        ("C++", "Strong C++ skills", "Strong C++ skills", True),
+        ("C#", "C# and .NET", "C# and .NET", True),
     ],
 )
 def test_evidence_must_support_name(name, evidence, job, kept):
@@ -82,3 +87,9 @@ def test_overlong_names_dropped_sixty_kept():
         payload = {"required": [{"name": name, "evidence": f"We need {name}"}], "preferred": []}
         result = extract_job_requirements("Dev", job, client=FakeClient([json.dumps(payload)]))
         assert bool(result.kept.required) is kept
+
+
+def test_prompt_states_size_limits():
+    prompt = build_job_requirements_prompt("Dev", "We need Python.")
+    assert "at most 40 items per list" in prompt
+    assert "under 60 characters" in prompt

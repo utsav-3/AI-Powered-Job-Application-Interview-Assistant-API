@@ -8,6 +8,7 @@ from models import User, Application, AIAnalysis, PipelineRun
 from pipeline_service import (
     create_pipeline_run,
     find_active_run,
+    reap_if_stale,
     run_pipeline_job,
 )
 from schemas import   ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse
@@ -213,19 +214,27 @@ def analyze_application(
             detail="Application not found"
         )
 
-    in_progress = HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail="Analysis already in progress for this application"
-    )
+    def in_progress(active_run):
+        headers = (
+            {"Location": f"/pipeline-runs/{active_run.id}"}
+            if active_run is not None
+            else None
+        )
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Analysis already in progress for this application",
+            headers=headers
+        )
 
-    if find_active_run(db, application_id) is not None:
-        raise in_progress
+    active = find_active_run(db, application_id)
+    if active is not None:
+        raise in_progress(active)
 
     try:
         pipeline_run = create_pipeline_run(db, application)
     except IntegrityError:
         db.rollback()
-        raise in_progress
+        raise in_progress(find_active_run(db, application_id))
 
     background_tasks.add_task(
         run_pipeline_job,
@@ -251,6 +260,8 @@ def get_pipeline_run(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Pipeline run not found"
         )
+
+    reap_if_stale(db, pipeline_run)
 
     return pipeline_run
 

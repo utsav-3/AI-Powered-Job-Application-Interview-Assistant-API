@@ -11,6 +11,7 @@ Rules:
 4. Only list skills that are written in the post. Do not infer or add skills.
 5. Each item has a short "name" and an "evidence" field.
 6. "evidence" must be a quote copied verbatim from the job description.
+7. Return at most 40 items per list, and keep each skill name under 60 characters.
 
 Job title: {job_title}
 

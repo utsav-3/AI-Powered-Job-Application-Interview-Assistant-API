@@ -1,6 +1,9 @@
 import json
+import uuid
 
 import pytest
+from pydantic import ValidationError
+from sqlalchemy import text
 
 import gemini_service
 import pipeline_service
@@ -160,7 +163,6 @@ def test_duplicates_are_deduplicated(db_session):
 
 
 def test_execute_unknown_run_raises(db_session):
-    import uuid
 
     with pytest.raises(PipelineError, match="Pipeline run not found"):
         execute_pipeline_run(db_session, uuid.uuid4())
@@ -430,15 +432,11 @@ def test_unexpected_exception_message_is_generic(db_session):
 
 
 def test_oversized_requirements_rejected():
-    from pydantic import ValidationError
-
     with pytest.raises(ValidationError):
         JobRequirements(required=[item(f"s{i}") for i in range(41)], preferred=[])
 
 
 def test_reaped_run_is_not_overwritten_with_completed(db_session):
-    from sqlalchemy import text
-
     user = make_user(db_session)
     make_profile(db_session, user, headline="Dev")
     app = make_application(db_session, user)
@@ -470,6 +468,37 @@ def test_reaped_run_is_not_overwritten_with_completed(db_session):
         .filter(AIAnalysis.pipeline_run_id == run.id)
         .one()
     )
-    assert analysis.status != "COMPLETED"
+    assert analysis.status == "FAILED"
+    assert analysis.error_message == "PipelineError: run went stale"
     assert analysis.summary is None
     assert analysis.matched_skills is None
+
+
+def test_requirement_evidence_is_stored_unescaped(db_session):
+    user = make_user(db_session)
+    make_profile(db_session, user, headline="Dev")
+    app = make_application(db_session, user)
+    run = create_pipeline_run(db_session, app)
+    kept = JobRequirements(
+        required=[
+            JobRequirementItem(
+                name="Python", evidence="Experience &lt;3 years with Python"
+            )
+        ],
+        preferred=[],
+    )
+    result = execute_pipeline_run(
+        db_session,
+        run.id,
+        extractor=lambda *a: ExtractionResult(raw=kept, kept=kept, dropped=[]),
+        narrator=lambda *a: NARRATIVE,
+    )
+    assert result.status == "COMPLETED"
+    analysis = (
+        db_session.query(AIAnalysis)
+        .filter(AIAnalysis.pipeline_run_id == run.id)
+        .one()
+    )
+    assert analysis.requirement_evidence[0]["evidence"] == (
+        "Experience <3 years with Python"
+    )

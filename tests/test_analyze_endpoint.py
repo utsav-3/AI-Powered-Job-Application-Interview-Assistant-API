@@ -1,7 +1,12 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
+import pytest
+from sqlalchemy.exc import IntegrityError
+
+import main
 import narrative
+import pipeline_service
 import requirement_extraction
 from requirement_extraction import ExtractionResult
 from models import PipelineRun
@@ -69,7 +74,7 @@ def test_analyze_conflict_when_run_active(client, db_session, monkeypatch):
     _patch(monkeypatch)
     user = make_user(db_session)
     app = make_application(db_session, user)
-    _active_run(db_session, app, datetime.now(timezone.utc))
+    active = _active_run(db_session, app, datetime.now(timezone.utc))
     before = db_session.query(PipelineRun).count()
 
     resp = client.post(f"/applications/{app.id}/analyze")
@@ -79,6 +84,7 @@ def test_analyze_conflict_when_run_active(client, db_session, monkeypatch):
     assert (
         resp.json()["detail"] == "Analysis already in progress for this application"
     )
+    assert resp.headers["location"] == f"/pipeline-runs/{active.id}"
 
 
 def test_stale_run_does_not_block(client, db_session, monkeypatch):
@@ -99,11 +105,6 @@ def test_stale_run_does_not_block(client, db_session, monkeypatch):
 
 
 def test_unique_index_blocks_second_active_run(db_session):
-    import pytest
-    from sqlalchemy.exc import IntegrityError
-
-    import pipeline_service
-
     user = make_user(db_session)
     app = make_application(db_session, user)
     _active_run(db_session, app, datetime.now(timezone.utc))
@@ -113,17 +114,23 @@ def test_unique_index_blocks_second_active_run(db_session):
 
 
 def test_analyze_integrity_error_becomes_409(client, db_session, monkeypatch):
-    import main
-
     _patch(monkeypatch)
     user = make_user(db_session)
     app = make_application(db_session, user)
-    _active_run(db_session, app, datetime.now(timezone.utc))
-    monkeypatch.setattr(main, "find_active_run", lambda db, app_id: None)
+    active = _active_run(db_session, app, datetime.now(timezone.utc))
+    real = main.find_active_run
+    calls = []
+
+    def racing(db, app_id):
+        calls.append(1)
+        return None if len(calls) == 1 else real(db, app_id)
+
+    monkeypatch.setattr(main, "find_active_run", racing)
 
     resp = client.post(f"/applications/{app.id}/analyze")
 
     assert resp.status_code == 409
+    assert resp.headers["location"] == f"/pipeline-runs/{active.id}"
     assert (
         resp.json()["detail"] == "Analysis already in progress for this application"
     )

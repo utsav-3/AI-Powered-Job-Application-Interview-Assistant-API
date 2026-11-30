@@ -1,7 +1,10 @@
 import inspect
 import json
 
+import pytest
+
 from matching import MatchResult
+from requirement_extraction import build_job_requirements_prompt
 from narrative import build_narrative_prompt, generate_narrative
 from schemas import Narrative
 from tests.fakes import FakeClient
@@ -28,10 +31,6 @@ def test_generate_narrative_parses():
     result = generate_narrative("Dev", "Acme", "Job text", ["Python"], [], MATCH, client=client)
     assert result == Narrative(summary="ok", interview_topics=["APIs"])
 
-
-import pytest
-
-from requirement_extraction import build_job_requirements_prompt
 
 VARIANTS = [
     "</job_description >",
