@@ -1,10 +1,16 @@
-from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from uuid import UUID
 
-from database import get_db
+from database import get_db, get_session_factory
 from models import User, Application, AIAnalysis, PipelineRun
-from pipeline_service import run_analysis_pipeline
+from pipeline_service import (
+    create_pipeline_run,
+    find_active_run,
+    reap_if_stale,
+    run_pipeline_job,
+)
 from schemas import   ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse
 
 
@@ -186,11 +192,14 @@ def update_application_status(
     return application
 @app.post(
     "/applications/{application_id}/analyze",
-    response_model=PipelineRunResponse
+    response_model=PipelineRunResponse,
+    status_code=status.HTTP_202_ACCEPTED
 )
 def analyze_application(
     application_id: UUID,
-    db: Session = Depends(get_db)
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    session_factory=Depends(get_session_factory)
 ):
 
     application = (
@@ -205,10 +214,54 @@ def analyze_application(
             detail="Application not found"
         )
 
-    pipeline_run = run_analysis_pipeline(
-        db,
-        application
+    def in_progress(active_run):
+        headers = (
+            {"Location": f"/pipeline-runs/{active_run.id}"}
+            if active_run is not None
+            else None
+        )
+        return HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Analysis already in progress for this application",
+            headers=headers
+        )
+
+    active = find_active_run(db, application_id)
+    if active is not None:
+        raise in_progress(active)
+
+    try:
+        pipeline_run = create_pipeline_run(db, application)
+    except IntegrityError:
+        db.rollback()
+        raise in_progress(find_active_run(db, application_id))
+
+    background_tasks.add_task(
+        run_pipeline_job,
+        pipeline_run.id,
+        session_factory
     )
+
+    return pipeline_run
+
+
+@app.get(
+    "/pipeline-runs/{run_id}",
+    response_model=PipelineRunResponse
+)
+def get_pipeline_run(
+    run_id: UUID,
+    db: Session = Depends(get_db)
+):
+    pipeline_run = db.get(PipelineRun, run_id)
+
+    if pipeline_run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pipeline run not found"
+        )
+
+    reap_if_stale(db, pipeline_run)
 
     return pipeline_run
 

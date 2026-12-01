@@ -49,3 +49,10 @@ def test_session_local_is_bound_to_test_db(test_engine):
 
     assert database.SessionLocal().get_bind().url.database == test_engine.url.database
     assert database.engine is test_engine
+
+
+def test_engine_fixture_is_autouse():
+    import database
+
+    with database.SessionLocal() as s:
+        assert s.get_bind().url.database.endswith("_test")
