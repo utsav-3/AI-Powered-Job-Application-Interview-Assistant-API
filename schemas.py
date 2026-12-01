@@ -94,15 +94,15 @@ class JobRequirements(BaseModel):
 
 
 class CandidateSkill(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
-    evidence: str = Field(min_length=1, max_length=300)
+    name: str = Field(min_length=1, max_length=200)
+    evidence: str = Field(min_length=1, max_length=2000)
 
 
 class CandidateExtraction(BaseModel):
-    headline: str | None = Field(default=None, max_length=200)
-    experience_summary: str | None = Field(default=None, max_length=2000)
-    education: str | None = Field(default=None, max_length=1000)
-    skills: list[CandidateSkill] = Field(max_length=60)
+    headline: str | None = Field(default=None, max_length=1000)
+    experience_summary: str | None = Field(default=None, max_length=5000)
+    education: str | None = Field(default=None, max_length=3000)
+    skills: list[CandidateSkill] = Field(max_length=100)
 
     @field_validator("headline", "experience_summary", "education")
     @classmethod
