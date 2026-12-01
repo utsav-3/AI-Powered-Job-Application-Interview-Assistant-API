@@ -93,6 +93,25 @@ class JobRequirements(BaseModel):
     preferred: list[JobRequirementItem] = Field(max_length=40)
 
 
+class CandidateSkill(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    evidence: str = Field(min_length=1, max_length=300)
+
+
+class CandidateExtraction(BaseModel):
+    headline: str | None = Field(default=None, max_length=200)
+    experience_summary: str | None = Field(default=None, max_length=2000)
+    education: str | None = Field(default=None, max_length=1000)
+    skills: list[CandidateSkill] = Field(max_length=60)
+
+    @field_validator("headline", "experience_summary", "education")
+    @classmethod
+    def _strip_blank(cls, value):
+        if value is None:
+            return None
+        return value.strip() or None
+
+
 class Narrative(BaseModel):
     summary: str = Field(max_length=2000)
     interview_topics: list[str] = Field(max_length=15)
