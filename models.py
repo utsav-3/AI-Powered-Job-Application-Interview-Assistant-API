@@ -23,6 +23,9 @@ application_status = ENUM(
 class User(Base):
 
     __tablename__ = "users"
+    __table_args__ = (
+        Index("uq_users_email_lower", func.lower(text("email")), unique=True),
+    )
 
     id = Column(
         UUID(as_uuid=True),

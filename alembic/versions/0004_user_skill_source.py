@@ -28,8 +28,12 @@ def upgrade() -> None:
         "user_skills",
         "source IN ('manual','resume')",
     )
+    op.create_index(
+        "uq_users_email_lower", "users", [sa.text("lower(email)")], unique=True
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("uq_users_email_lower", table_name="users")
     op.drop_constraint("ck_user_skills_source", "user_skills", type_="check")
     op.drop_column("user_skills", "source")

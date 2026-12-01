@@ -93,3 +93,31 @@ def test_source_defaults_manual(db_session):
         with db_session.begin_nested():
             db_session.add(UserSkill(user_id=user.id, skill_id=skill2.id, source="other"))
             db_session.flush()
+
+
+def test_users_email_lower_unique_index(db_session):
+    from models import User
+    db_session.add(User(name="A", email="Mixed@Example.com"))
+    db_session.flush()
+    with pytest.raises(IntegrityError):
+        with db_session.begin_nested():
+            db_session.add(User(name="B", email="mixed@example.com"))
+            db_session.flush()
+
+
+def test_post_conflicts_with_preexisting_mixed_case_row(client, db_session):
+    make_user(db_session, email="Mixed@Example.com")
+    r = client.post("/users", json={"name": "B", "email": "mixed@example.com"})
+    assert r.status_code == 409
+    assert r.json() == {"detail": "Email already registered"}
+
+
+def test_race_leaves_single_row(client, db_session):
+    from sqlalchemy import func
+    from models import User
+    client.post("/users", json={"name": "A", "email": "one@example.com"})
+    with patch("main._find_user_by_email", return_value=None):
+        r = client.post("/users", json={"name": "B", "email": "one@example.com"})
+    assert r.status_code == 409
+    n = db_session.query(User).filter(func.lower(User.email) == "one@example.com").count()
+    assert n == 1
