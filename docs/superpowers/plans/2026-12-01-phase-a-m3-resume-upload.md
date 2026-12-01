@@ -67,7 +67,10 @@
 - [ ] **Step 4: Implement the schemas and routes.**
   - `UserCreate.name`: `Field(min_length=1, max_length=100)`, stripped.
   - `UserCreate.email`: `EmailStr` (email-validator is installed) with `max_length=255`, lowercased by a validator.
-  - `POST /users` → 201 `UserResponse`. Catch `IntegrityError` → rollback → 409 "Email already registered".
+  - `POST /users` → 201 `UserResponse`. **Clean 409:**
+    - First look up the lowercased email and return 409 "Email already registered" if it exists.
+    - Also catch `IntegrityError` on commit (a concurrent insert) → `db.rollback()` → the same 409. Never a 500.
+    - Test: patch the pre-check to miss so the race path is exercised. It must give 409, and the session must still work afterwards: a following `GET /users` call succeeds.
   - `GET /users/{user_id}` → `UserDetailResponse`, or 404 "User not found".
   - Never return `resume_text`; only `has_resume` and `resume_chars`.
   - Add `make_user_skill` to the factories.
@@ -84,7 +87,8 @@
 **Interfaces:**
 - Produces:
   - `resume_service.ResumeError(Exception)` with `.status_code: int` and `.detail: str`.
-  - `resume_service.MAX_PAGES = 20` and `MAX_TEXT_CHARS = 50_000`.
+  - `resume_service.MAX_PAGES = 20`, `MAX_TEXT_CHARS = 50_000` and `CHUNK = 64 * 1024`.
+  - `resume_service.read_upload_bounded(upload, max_bytes: int) -> bytes` (async; raises `ResumeError(413, ...)`).
   - `resume_service.extract_resume_text(data: bytes, content_type: str | None, filename: str | None, max_bytes: int) -> ExtractedResume(text: str, pages: int)`, a frozen dataclass.
   - `redaction.redact_contact_info(text: str, names: Iterable[str] = ()) -> str`.
   - `tests/pdf_builder.make_pdf(pages: list[str]) -> bytes`. It builds a valid minimal PDF by hand: Helvetica `Tj` text per page and a correct xref. `make_pdf([""])` gives a page with no text.
@@ -101,16 +105,30 @@
     - 21 pages → 422 "PDF has too many pages (max 20)".
     - An encrypted PDF (use pypdf's `PdfWriter.encrypt`) → 422 "Could not read PDF".
     - Extracted text over 50,000 characters → 422 "Résumé text too long".
+    - `resume_service.read_upload_bounded(upload, max_bytes)` (async) on a 5 MB + 1 byte upload raises 413 after reading at most `max_bytes + CHUNK` bytes. Use a fake upload object that counts the bytes read.
   - `tests/test_redaction.py`:
     - `asha.k@mail.co.in` → `[EMAIL]`.
     - `+91 98765 43210`, `(555) 123-4567` and `555.123.4567` → `[PHONE]`.
-    - `https://github.com/asha`, `www.asha.dev` and `linkedin.com/in/asha` → `[URL]`.
+    - **URLs: only these three forms are redacted** →  `[URL]`:
+      - `http(s)://…`, for example `https://github.com/asha` and `http://asha.dev/blog`;
+      - `www.…`, for example `www.asha.dev`;
+      - a bare profile domain with an optional path. The domains are `linkedin.com`, `github.com`, `gitlab.com`, `bitbucket.org`, `stackoverflow.com`, `medium.com`, `twitter.com`, `x.com`, `kaggle.com` and `leetcode.com`, for example `linkedin.com/in/asha`.
+    - **Tech terms are never redacted** (parametrized). The text "ASP.NET, Socket.IO, Next.js, Vue.js, Node.js, React.js, Express.js, D3.js, .NET 8, scikit-learn, C++, C#, CI/CD" comes back byte-for-byte unchanged.
+    - Other bare domains are not redacted either: `asha.dev` stays as it is. This is a deliberate trade-off: a personal site without `www`/`http` survives, to avoid corrupting tech names.
     - Years and ranges are not touched: "2019-2023", "GPA 8.7", "Python 3.12".
-    - With `names=["Asha Kumar"]`, every case-insensitive whole-word "Asha" and "Kumar" → `[NAME]`. Name parts shorter than 3 characters are ignored.
-    - Skill words survive: "C++, Node.js, CI/CD".
+    - **Names:**
+      - With `names=["Asha Kumar"]`, the full name matches case-insensitively, with flexible whitespace ("ASHA   kumar" also matches) → `[NAME]`.
+      - Then each name part of 3 or more characters is matched **only as a whole word** (`\b…\b`, case-insensitive) → `[NAME]`.
+      - "Ashanti", "Kumaraswamy" and "Kumar's" stay as they are; the last because the apostrophe keeps `Kumar` from matching as a whole word.
+      - A name part that is a known skill term is skipped. A known skill term is one where `skill_normalizer.normalize_key(part)` is a key or canonical value in `ALIASES`, so a user named "Rust Go" keeps the skills "Rust" and "Go".
+      - Parts shorter than 3 characters are ignored.
+      - Every `names` entry is escaped with `re.escape`.
 - [ ] **Step 2: Run them and confirm they fail** (ImportError).
 - [ ] **Step 3: Implement.**
   - Check order: size → magic bytes / content type → parse → page count → text.
+  - **415 comes from the bytes:** the data must start with `%PDF-`, after stripping at most 1024 leading bytes of whitespace/BOM. A `.pdf` name or an `application/pdf` header alone is never enough.
+  - **Never truncate silently:** more than 20 pages or more than 50,000 characters → 422, never cut down.
+  - `read_upload_bounded(upload, max_bytes) -> bytes` (async). It reads `upload.read(CHUNK)` in chunks of `CHUNK = 64 * 1024` and raises 413 as soon as the running total passes `max_bytes`, so it never holds more than `max_bytes + CHUNK` bytes.
   - Build the reader with `pypdf.PdfReader(io.BytesIO(data))`. Turn any pypdf or `ValueError`/`KeyError`/`TypeError` exception into 422 "Could not read PDF". If `reader.is_encrypted` is true → 422.
   - Join the page texts with `"\n"`.
   - Phone rule: a run of 10–15 digits, optionally starting with `+`, allowing spaces, `-`, `.` and `()` between digits. This is why 8-digit year ranges survive.
@@ -171,6 +189,7 @@
     - A manual "Python" plus a résumé "python" leaves exactly one row (manual, untouched). "Python" appears in `skills_kept_manual`.
     - A résumé "Postgres" when a `skills` row "PostgreSQL" exists reuses that row. The `skills` row count is unchanged.
     - Two résumé items that canonicalise to the same skill produce one row.
+    - Re-uploading the same résumé twice (same résumé skills) succeeds, with no PK or unique error, and leaves the same rows. All of it happens in one transaction: delete the old résumé rows → flush → insert the new ones → skip the manual duplicates.
     - If an exception is raised mid-apply (monkeypatch), the DB is unchanged: the old résumé skills and text are still there.
   - `tests/test_resume_upload_api.py`, with `candidate_extraction.extract_candidate` monkeypatched to a fake:
     - 200 with the counts and `prompt_version == "candidate_v1"`.
@@ -185,12 +204,12 @@
 - [ ] **Step 3: Implement `apply_resume`.**
   - Load all `skills` rows into a `normalize_key → Skill` map. The table is small.
   - Map the user's current `user_skills` by key.
-  - Delete the user's `source='resume'` rows.
+  - Delete the user's `source='resume'` rows and **`db.flush()` before inserting**. Without the flush, re-adding the same skill collides on the `(user_id, skill_id)` primary key.
   - For each kept, deduplicated candidate skill: skip it (and record it as kept manual) if a manual row has the same key. Otherwise reuse the `Skill` with that key or create `Skill(name=canonical(name))`, then add `UserSkill(source='resume')`.
   - Commit once. Roll back on any exception and re-raise.
 - [ ] **Step 4: Implement the route** `POST /users/{user_id}/resume` (multipart field `file`).
   - Look up the user → 404.
-  - `await file.read(max_bytes + 1)`, then `extract_resume_text` → map `ResumeError` to `HTTPException(e.status_code, e.detail)`.
+  - `await resume_service.read_upload_bounded(file, max_bytes)` (chunked; 413 before buffering more than `max_bytes + CHUNK`), then `extract_resume_text` → map `ResumeError` to `HTTPException(e.status_code, e.detail)`.
   - `redact_contact_info(text, names=[user.name])`, then `candidate_extraction.extract_candidate` (resolved at call time).
   - `GeminiError`/`ConfigError` → 502, with the detail `"Skill extraction failed: " + format_error(e)`.
   - Call `apply_resume` with the **unredacted** text. This is the user's own data, stored in their own DB.
