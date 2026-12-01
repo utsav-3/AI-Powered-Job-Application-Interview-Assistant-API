@@ -1,6 +1,6 @@
 import uuid
 
-from models import Application, User, UserProfile
+from models import Application, Skill, User, UserProfile, UserSkill
 
 
 def make_user(db, **kw) -> User:
@@ -30,3 +30,16 @@ def make_application(db, user, **kw) -> Application:
     db.flush()
     db.refresh(app)
     return app
+
+
+def make_user_skill(db, user, name, source="manual") -> UserSkill:
+    skill = db.query(Skill).filter(Skill.name == name).first()
+    if skill is None:
+        skill = Skill(name=name)
+        db.add(skill)
+        db.flush()
+    us = UserSkill(user_id=user.id, skill_id=skill.id, source=source)
+    db.add(us)
+    db.flush()
+    db.refresh(us)
+    return us
