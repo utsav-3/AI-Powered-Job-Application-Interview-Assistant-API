@@ -2,7 +2,7 @@ from datetime import datetime
 from uuid import UUID
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ApplicationStatus(str, Enum):
@@ -16,9 +16,9 @@ class ApplicationStatus(str, Enum):
 
 class ApplicationCreate(BaseModel):
     user_id: UUID
-    company_name: str
-    job_title: str
-    job_description: str
+    company_name: str = Field(max_length=150)
+    job_title: str = Field(max_length=150)
+    job_description: str = Field(max_length=20000)
 
 
 class ApplicationStatusUpdate(BaseModel):
@@ -56,13 +56,6 @@ class PipelineRunResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
-    
-class AIAnalysisResult(BaseModel):
-    required_skills: list[str]
-    matched_skills: list[str]
-    missing_skills: list[str]
-    interview_topics: list[str]
-    summary: str
 
 
 class AnalysisResponse(BaseModel):
@@ -72,9 +65,11 @@ class AnalysisResponse(BaseModel):
     status: str
     match_score: float | None
     required_skills: list[str] | None
+    preferred_skills: list[str] | None
     matched_skills: list[str] | None
     missing_skills: list[str] | None
     interview_topics: list[str] | None
+    requirement_evidence: list[dict] | None
     summary: str | None
     model_name: str | None
     prompt_version: str | None
@@ -86,3 +81,18 @@ class AnalysisResponse(BaseModel):
 class ApplicationAnalysisResponse(BaseModel):
     analysis: AnalysisResponse
     latest_run: PipelineRunResponse | None
+
+
+class JobRequirementItem(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    evidence: str = Field(min_length=1, max_length=500)
+
+
+class JobRequirements(BaseModel):
+    required: list[JobRequirementItem] = Field(max_length=40)
+    preferred: list[JobRequirementItem] = Field(max_length=40)
+
+
+class Narrative(BaseModel):
+    summary: str = Field(max_length=2000)
+    interview_topics: list[str] = Field(max_length=15)

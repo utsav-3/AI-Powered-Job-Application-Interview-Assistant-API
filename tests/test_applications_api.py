@@ -96,3 +96,10 @@ def test_patch_status_invalid_422(client, db_session):
     app = make_application(db_session, user)
     r = client.patch(f"/applications/{app.id}/status", json={"status": "HIRED"})
     assert r.status_code == 422
+
+
+def test_oversized_job_description_422(client, db_session):
+    user = make_user(db_session)
+    body = _payload(user)
+    body["job_description"] = "x" * 20001
+    assert client.post("/applications", json=body).status_code == 422

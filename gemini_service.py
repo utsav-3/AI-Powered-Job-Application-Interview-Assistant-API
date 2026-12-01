@@ -7,7 +7,6 @@ from google.genai import errors, types
 from pydantic import BaseModel, ValidationError
 
 from config import get_settings, require
-from schemas import AIAnalysisResult
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +137,3 @@ def generate_structured(prompt: str, schema: type[T], *, client=None) -> T:
         return schema.model_validate_json(text)
     except ValidationError:
         raise GeminiError("Gemini returned invalid structured output") from None
-
-
-def analyze_application(prompt: str) -> AIAnalysisResult:
-    return generate_structured(prompt, AIAnalysisResult)
