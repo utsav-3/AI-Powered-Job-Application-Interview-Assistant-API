@@ -58,7 +58,7 @@ def test_name_parts_whole_word():
 
 
 def test_skill_name_part_skipped():
-    out = r("I know Python and Docker.", names=["Python Docker"])
+    out = r("I know Python and Docker.", names=["Python Docker"], protected=["Python", "Docker"])
     assert out == "I know Python and Docker."
 
 
@@ -70,8 +70,13 @@ def test_regex_chars_escaped():
     assert r("x a+b y", names=["a+b"]) == "x [NAME] y"
 
 
-def test_tech_word_name_parts_kept_full_name_redacted():
+def test_skill_word_name_parts_redacted_by_default():
     out = r("Rust Go dev knows Rust and Go.", names=["Rust Go"])
+    assert out == "[NAME] dev knows [NAME] and Go."  # "Go" is < 3 chars
+
+
+def test_skill_word_name_parts_kept_when_protected():
+    out = r("Rust Go dev knows Rust and Go.", names=["Rust Go"], protected=["Rust", "Go"])
     assert out == "[NAME] dev knows Rust and Go."
 
 
@@ -100,6 +105,31 @@ def test_contact_label_with_email():
     assert r("Contact: asha@x.com") == "Contact: [EMAIL]"
 
 
-def test_short_and_skill_parts_only_removed_in_full_name():
+def test_short_parts_kept_skill_parts_redacted():
     out = r("Li Swift ... Swift UI ... Li", names=["Li Swift"])
-    assert out == "[NAME] ... Swift UI ... Li"
+    assert out == "[NAME] ... [NAME] UI ... Li"
+
+
+def test_year_exemption_strict():
+    assert r("2019 2020 2021") == "2019 2020 2021"
+    assert r("+2019 2020 2021") == "[PHONE]"
+    assert r("(2019) 2020 2021") == "[PHONE]"
+    assert r("2019 2020 2021 2022") == "[PHONE]"
+
+
+@pytest.mark.parametrize(
+    "t",
+    [
+        "Ph.D. 2015-2019",
+        "Contact: 2018-2022",
+        "Contact centre handling 1500000 calls",
+        "Mobile apps: 100000 users",
+        "Worked at cell 2020 2021 2022 team",
+    ],
+)
+def test_label_rule_does_not_over_redact(t):
+    assert r(t) == t
+
+
+def test_label_two_numbers():
+    assert r("Phone: 555-1234 567 / 98765 43210") == "Phone: [PHONE]"

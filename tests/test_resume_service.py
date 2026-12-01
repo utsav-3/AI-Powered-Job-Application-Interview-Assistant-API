@@ -167,3 +167,28 @@ def test_constants():
     assert resume_service.MAX_PAGES == 20
     assert resume_service.MAX_TEXT_CHARS == 50_000
     assert CHUNK == 64 * 1024
+
+
+def test_single_huge_page_aborts_mid_extraction(monkeypatch):
+    from pypdf import PageObject
+
+    huge = "\n".join(["x" * 100] * 600)
+    data = make_pdf([huge])
+    full = []
+    PageObject_extract = PageObject.extract_text
+    page = PdfReader(io.BytesIO(data)).pages[0]
+    PageObject_extract(page, visitor_text=lambda *a, **k: full.append(1))
+
+    calls = []
+
+    def spy(self, *a, visitor_text=None, **k):
+        def wrapped(*args, **kw):
+            calls.append(1)
+            return visitor_text(*args, **kw)
+
+        return PageObject_extract(self, *a, visitor_text=wrapped, **k)
+
+    monkeypatch.setattr(PageObject, "extract_text", spy)
+    e = err(data)
+    assert e.detail == "Résumé text too long"
+    assert 0 < len(calls) < len(full)

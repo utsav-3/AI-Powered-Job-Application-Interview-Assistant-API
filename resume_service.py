@@ -1,4 +1,9 @@
-"""PDF validation and text extraction for résumé uploads (pure, no DB)."""
+"""PDF validation and text extraction for résumé uploads (pure, no DB).
+
+Known limitations: raw stream decompression is bounded only by pypdf's own
+limits; text extraction aborts as soon as the running text exceeds
+MAX_TEXT_CHARS, but the bytes of one content stream are decoded first.
+"""
 import io
 from dataclasses import dataclass
 
@@ -16,6 +21,10 @@ class ResumeError(Exception):
         super().__init__(detail)
         self.status_code = status_code
         self.detail = detail
+
+
+class _TextTooLong(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -63,14 +72,20 @@ def extract_resume_text(
         if pages > MAX_PAGES:
             raise ResumeError(422, f"PDF has too many pages (max {MAX_PAGES})")
         parts: list[str] = []
-        total = 0
+        seen = [0]
+
+        def visitor(text, cm, tm, font_dict, font_size):
+            seen[0] += len(text)
+            if seen[0] > MAX_TEXT_CHARS:
+                raise _TextTooLong
+
         for page in reader.pages:
-            piece = page.extract_text() or ""
-            parts.append(piece)
-            total += len(piece) + 1
-            if total - 1 > MAX_TEXT_CHARS:
-                raise ResumeError(422, "Résumé text too long")
+            parts.append(page.extract_text(visitor_text=visitor) or "")
+            if sum(map(len, parts)) + len(parts) - 1 > MAX_TEXT_CHARS:
+                raise _TextTooLong
         text = "\n".join(parts)
+    except _TextTooLong:
+        raise ResumeError(422, "Résumé text too long") from None
     except ResumeError:
         raise
     except Exception as exc:  # pypdf errors, ValueError/KeyError/TypeError, recursion
