@@ -1,0 +1,75 @@
+"""PDF validation and text extraction for résumé uploads (pure, no DB)."""
+import io
+from dataclasses import dataclass
+
+from pypdf import PdfReader
+
+MAX_PAGES = 20
+MAX_TEXT_CHARS = 50_000
+CHUNK = 64 * 1024
+_LEAD = bytes([0xEF, 0xBB, 0xBF, 0x20, 9, 10, 13, 12, 0])
+MIN_TEXT_CHARS = 20
+
+
+class ResumeError(Exception):
+    def __init__(self, status_code: int, detail: str):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class ExtractedResume:
+    text: str
+    pages: int
+
+
+def _too_large(max_bytes: int) -> ResumeError:
+    return ResumeError(413, f"File too large (max {max_bytes // (1024 * 1024)} MB)")
+
+
+async def read_upload_bounded(upload, max_bytes: int) -> bytes:
+    buf = bytearray()
+    while True:
+        chunk = await upload.read(CHUNK)
+        if not chunk:
+            break
+        buf += chunk
+        if len(buf) > max_bytes:
+            raise _too_large(max_bytes)
+    return bytes(buf)
+
+
+def _looks_like_pdf(data: bytes) -> bool:
+    window = data[: 1024 + 5]
+    return window.lstrip(_LEAD).startswith(b"%PDF-")
+
+
+def extract_resume_text(
+    data: bytes, content_type: str | None, filename: str | None, max_bytes: int
+) -> ExtractedResume:
+    if len(data) > max_bytes:
+        raise _too_large(max_bytes)
+
+    ct = (content_type or "").split(";")[0].strip().lower()
+    if ct not in ("", "application/pdf", "application/octet-stream") or not _looks_like_pdf(data):
+        raise ResumeError(415, "File must be a PDF")
+
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            raise ResumeError(422, "Could not read PDF")
+        pages = len(reader.pages)
+        if pages > MAX_PAGES:
+            raise ResumeError(422, f"PDF has too many pages (max {MAX_PAGES})")
+        text = "\n".join((p.extract_text() or "") for p in reader.pages)
+    except ResumeError:
+        raise
+    except Exception as exc:  # pypdf errors, ValueError/KeyError/TypeError, recursion
+        raise ResumeError(422, "Could not read PDF") from exc
+
+    if len("".join(text.split())) < MIN_TEXT_CHARS:
+        raise ResumeError(422, "No extractable text in PDF")
+    if len(text) > MAX_TEXT_CHARS:
+        raise ResumeError(422, "Résumé text too long")
+    return ExtractedResume(text=text, pages=pages)

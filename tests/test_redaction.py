@@ -1,0 +1,70 @@
+import pytest
+
+from redaction import redact_contact_info as r
+
+
+def test_email():
+    assert r("mail asha.k@mail.co.in now") == "mail [EMAIL] now"
+
+
+@pytest.mark.parametrize("p", ["+91 98765 43210", "(555) 123-4567", "555.123.4567"])
+def test_phone(p):
+    assert r(f"call {p} today") == "call [PHONE] today"
+
+
+@pytest.mark.parametrize(
+    "u",
+    [
+        "https://github.com/asha",
+        "http://asha.dev/blog",
+        "www.asha.dev",
+        "linkedin.com/in/asha",
+        "github.com/asha",
+        "gitlab.com/asha",
+        "bitbucket.org/asha",
+        "stackoverflow.com/users/1",
+        "medium.com/@asha",
+        "twitter.com/asha",
+        "x.com/asha",
+        "kaggle.com/asha",
+        "leetcode.com/asha",
+    ],
+)
+def test_urls(u):
+    assert r(f"see {u} ok") == "see [URL] ok"
+
+
+def test_tech_terms_untouched():
+    t = "ASP.NET, Socket.IO, Next.js, Vue.js, Node.js, React.js, Express.js, D3.js, .NET 8, scikit-learn, C++, C#, CI/CD"
+    assert r(t) == t
+
+
+def test_other_bare_domain_kept():
+    assert r("site asha.dev") == "site asha.dev"
+
+
+@pytest.mark.parametrize("t", ["2019-2023", "GPA 8.7", "Python 3.12", "2019 - 2023"])
+def test_years_untouched(t):
+    assert r(t) == t
+
+
+def test_full_name_flexible():
+    assert r("ASHA   kumar wrote", names=["Asha Kumar"]) == "[NAME] wrote"
+
+
+def test_name_parts_whole_word():
+    out = r("Asha built it. Kumar too. Ashanti Kumaraswamy Kumar's", names=["Asha Kumar"])
+    assert out == "[NAME] built it. [NAME] too. Ashanti Kumaraswamy Kumar's"
+
+
+def test_skill_name_part_skipped():
+    out = r("I know Python and Docker.", names=["Python Docker"])
+    assert out == "I know Python and Docker."
+
+
+def test_short_parts_ignored():
+    assert r("Al is Bo", names=["Al Bo"]) == "Al is Bo"
+
+
+def test_regex_chars_escaped():
+    assert r("x a+b y", names=["a+b"]) == "x [NAME] y"
