@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import Column, String, Text, DateTime, ForeignKey, Numeric, Index, text
+from sqlalchemy import Column, String, Text, DateTime, ForeignKey, Numeric, Index, CheckConstraint, text
 from sqlalchemy.dialects.postgresql import UUID, ENUM, JSONB
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
@@ -367,6 +367,9 @@ class Skill(Base):
 class UserSkill(Base):
 
     __tablename__ = "user_skills"
+    __table_args__ = (
+        CheckConstraint("source IN ('manual','resume')", name="ck_user_skills_source"),
+    )
 
     user_id = Column(
         UUID(as_uuid=True),
@@ -388,6 +391,12 @@ class UserSkill(Base):
     years_experience = Column(
         Numeric(4, 1),
         nullable=True
+    )
+
+    source = Column(
+        String(10),
+        nullable=False,
+        server_default="manual"
     )
 
     created_at = Column(

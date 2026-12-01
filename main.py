@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from uuid import UUID
@@ -11,7 +12,7 @@ from pipeline_service import (
     reap_if_stale,
     run_pipeline_job,
 )
-from schemas import   ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse
+from schemas import   UserCreate, UserResponse, UserDetailResponse, ProfileOut, UserSkillOut, ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse
 
 
 app = FastAPI(
@@ -26,6 +27,69 @@ def root():
     return {
         "message": "Job Application API is running"
     }
+
+
+def _find_user_by_email(db: Session, email: str):
+    return db.query(User).filter(func.lower(User.email) == email).first()
+
+
+@app.post(
+    "/users",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED
+)
+def create_user(payload: UserCreate, db: Session = Depends(get_db)):
+    conflict = HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="Email already registered"
+    )
+    if _find_user_by_email(db, payload.email) is not None:
+        raise conflict
+
+    user = User(name=payload.name, email=payload.email)
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise conflict
+    db.refresh(user)
+    return user
+
+
+@app.get(
+    "/users/{user_id}",
+    response_model=UserDetailResponse
+)
+def get_user(user_id: UUID, db: Session = Depends(get_db)):
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found"
+        )
+    profile = None
+    if user.profile is not None:
+        text = user.profile.resume_text or ""
+        profile = ProfileOut(
+            headline=user.profile.headline,
+            experience_summary=user.profile.experience_summary,
+            education=user.profile.education,
+            has_resume=bool(text),
+            resume_chars=len(text),
+        )
+    skills = sorted(
+        (UserSkillOut(name=us.skill.name, source=us.source) for us in user.skills),
+        key=lambda s: s.name,
+    )
+    return UserDetailResponse(
+        id=user.id,
+        name=user.name,
+        email=user.email,
+        created_at=user.created_at,
+        profile=profile,
+        skills=skills,
+    )
 
 
 @app.post(
