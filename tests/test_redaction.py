@@ -83,3 +83,23 @@ def test_protected_terms_kept():
 def test_year_runs_not_phone():
     assert r("2019 2020 2021") == "2019 2020 2021"
     assert r("+91 98765 43210") == "[PHONE]"
+
+
+def test_labelled_short_phones():
+    assert r("Phone: 555-1234 567") == "Phone: [PHONE]"
+    assert r("Mobile - 2345678") == "Mobile - [PHONE]"
+    assert r("Tel. 22 2345 6789") == "Tel. [PHONE]"
+
+
+def test_unlabelled_digits_unchanged():
+    t = "Python 3.12, scored 8765432 points"
+    assert r(t) == t
+
+
+def test_contact_label_with_email():
+    assert r("Contact: asha@x.com") == "Contact: [EMAIL]"
+
+
+def test_short_and_skill_parts_only_removed_in_full_name():
+    out = r("Li Swift ... Swift UI ... Li", names=["Li Swift"])
+    assert out == "[NAME] ... Swift UI ... Li"
