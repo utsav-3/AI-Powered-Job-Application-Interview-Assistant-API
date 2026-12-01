@@ -4,8 +4,8 @@ Known limitations:
 - Name parts shorter than 3 characters are only removed as part of the full
   name, never on their own.
 - Name parts that are skill words ARE redacted on their own unless the caller
-  lists them in `protected` (the upload route passes the user's existing
-  skills plus all names in the skills table).
+  lists them in `protected` (the upload route passes only the user's OWN
+  skills as `protected`, not the whole skills table).
 - Bare personal domains (e.g. asha.dev) are kept; only http(s)://, www. and a
   fixed list of profile sites are redacted.
 - Postal addresses are not removed.
@@ -22,23 +22,25 @@ _END = r"[^\s.,;:!?)\]'\"<>]"
 _URL = re.compile(
     rf"(?:https?://[^\s<>\"']*{_END}"
     rf"|www\.[^\s<>\"']*{_END}"
-    r"|(?<![\w.@/-])(?:linkedin\.com|github\.com|gitlab\.com|bitbucket\.org"
-    r"|stackoverflow\.com|medium\.com|twitter\.com|x\.com|kaggle\.com|leetcode\.com)"
+    r"|(?<![\w@/-])(?:[\w-]+\.)*(?:linkedin\.com|github\.com|gitlab\.com|bitbucket\.org"
+    r"|stackoverflow\.com|medium\.com|twitter\.com|x\.com|kaggle\.com|leetcode\.com"
+    r"|github\.io|gitlab\.io|vercel\.app|netlify\.app)"
     rf"(?:/[^\s<>\"']*{_END})?)",
     re.IGNORECASE,
 )
-_PHONE = re.compile(r"(?<![\w.])(?:\+|\()?\d(?:[\s().-]*\d){9,17}(?!\d)")
+_PHONE = re.compile(r"(?<![\w.])(?:\+|\()?\d(?:[ 	().-]*\d){9,17}(?!\d)")
 
-# A name part must be a whole word; an apostrophe (straight or curly) also
-# counts as a word character so "Kumar's" is not matched as "Kumar".
+# A name part must be a whole word; an apostrophe (straight or curly) before
+# the left edge counts as a word character so "O'Kumar" does not match.
 _WORD = "\\w'" + chr(0x2019)
 _LEFT = f"(?<![{_WORD}])"
-_RIGHT = f"(?![{_WORD}])"
+# ...except a possessive "'s" / "’s", which still ends the name.
+_RIGHT = r"(?!\w)(?!['" + chr(0x2019) + r"](?!s(?!\w)))"
 
 _YEAR_GROUP = re.compile(r"(?:19|20)\d\d")
 
 # A number directly after a label: Phone: 555-1234 567 / 98765 43210
-_NUM = r"[+(]?\d(?:[\s().\/-]*\d){5,}"
+_NUM = r"[+(]?\d(?:[ 	().\/-]*\d){5,}"
 _LABELLED = re.compile(
     r"\b(?:phone|tel|telephone|mobile|mob|cell|contact|whatsapp|ph)\b(?!\.?\s*d\b)"
     r"(?:\s*(?:no\.?|number|#))?\s*[:.\-]?\s*"
@@ -51,8 +53,14 @@ def _is_year_run(s: str) -> bool:
     if "+" in s or "(" in s:
         return False
     groups = re.findall(r"\d+", s)
-    return 1 <= len(groups) <= 3 and all(
-        len(g) == 4 and _YEAR_GROUP.fullmatch(g) for g in groups
+    if not groups:
+        return False
+    years = [bool(_YEAR_GROUP.fullmatch(g)) for g in groups]
+    if all(years):
+        return True  # only years: never a phone, whatever the count
+    # month.year / year.month pairs such as 01.2019 - 12.2021
+    return any(years) and all(
+        y or (len(g) == 2 and 1 <= int(g) <= 12) for g, y in zip(groups, years)
     )
 
 
