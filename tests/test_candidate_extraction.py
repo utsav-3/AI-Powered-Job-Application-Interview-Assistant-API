@@ -128,3 +128,9 @@ def test_escaped_evidence_kept():
 def test_invalid_json_raises():
     with pytest.raises(GeminiError):
         extract_candidate(RESUME, client=FakeClient(["not json"]))
+
+
+def test_tab_in_name_dropped():
+    resume = "Used Py\tthon daily."
+    r = run([{"name": "Py\tthon", "evidence": "Used Py\tthon daily"}], resume=resume)
+    assert r.kept.skills == [] and r.dropped == 1

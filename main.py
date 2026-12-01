@@ -1,19 +1,32 @@
-from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks
+import logging
+
+from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks, UploadFile, File
 from sqlalchemy import func, literal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from uuid import UUID
 
+import candidate_extraction
+import config
+import resume_service
+from config import ConfigError
 from database import get_db, get_session_factory
 from models import User, Application, AIAnalysis, PipelineRun
+from gemini_service import GeminiError
+from redaction import redact_contact_info
+from resume_store import apply_resume
+from models import Skill
 from pipeline_service import (
+    format_error,
     create_pipeline_run,
     find_active_run,
     reap_if_stale,
     run_pipeline_job,
 )
-from schemas import   UserCreate, UserResponse, UserDetailResponse, ProfileOut, UserSkillOut, ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse
+from schemas import   UserCreate, UserResponse, UserDetailResponse, ProfileOut, UserSkillOut, ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse, ResumeUploadResponse
 
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Job Application API",
@@ -89,6 +102,61 @@ def get_user(user_id: UUID, db: Session = Depends(get_db)):
         created_at=user.created_at,
         profile=profile,
         skills=skills,
+    )
+
+
+@app.post(
+    "/users/{user_id}/resume",
+    response_model=ResumeUploadResponse
+)
+async def upload_resume(
+    user_id: UUID,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db)
+):
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found"
+        )
+
+    max_bytes = config.get_settings().max_resume_mb * 1024 * 1024
+    try:
+        data = await resume_service.read_upload_bounded(file, max_bytes)
+        extracted = resume_service.extract_resume_text(
+            data, file.content_type, file.filename, max_bytes
+        )
+    except resume_service.ResumeError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail)
+
+    protected = [name for (name,) in db.query(Skill.name).all()]
+    protected += [us.skill.name for us in user.skills]
+    redacted = redact_contact_info(
+        extracted.text, names=[user.name], protected=protected
+    )
+    try:
+        result = candidate_extraction.extract_candidate(redacted)
+    except (GeminiError, ConfigError) as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Skill extraction failed: " + format_error(e)
+        )
+
+    applied = apply_resume(db, user, extracted.text, result)
+    logger.info(
+        "Resume stored user=%s pages=%d chars=%d added=%d kept_manual=%d dropped=%d",
+        user.id, extracted.pages, len(extracted.text),
+        len(applied.skills_added), len(applied.skills_kept_manual), result.dropped,
+    )
+    return ResumeUploadResponse(
+        user_id=user.id,
+        pages=extracted.pages,
+        resume_chars=len(extracted.text),
+        skills_added=applied.skills_added,
+        skills_kept_manual=applied.skills_kept_manual,
+        skills_dropped=result.dropped,
+        prompt_version=candidate_extraction.CANDIDATE_VERSION,
     )
 
 

@@ -8,8 +8,8 @@ The matching is **deterministic and evidence-based**:
 - Plain Python code decides which skills are matched, which are missing, and the score.
 - Gemini then writes a short summary. It never sees the résumé.
 
-> **Status: work in progress (Phase A, milestones 1–2 of 5 done).**
-> Résumé upload, the labelled evaluation set (precision/recall/F1) and the Postman collection come in the next milestones.
+> **Status: work in progress (Phase A, milestones 1–3 of 5 done).**
+> The labelled evaluation set (precision/recall/F1) and the Postman collection come in the next milestones.
 > There is no authentication yet, so do not deploy this publicly.
 
 ## Tech stack
@@ -61,6 +61,9 @@ If a step fails, the run and the analysis are marked `FAILED` with the step name
 
 | Method | Path | What it does |
 |---|---|---|
+| `POST` | `/users` | Create a user (`name`, `email`) → 201; 409 if the email is taken; 422 on bad input |
+| `GET` | `/users/{id}` | User with profile and skills (each skill shows its `source`: `manual` or `resume`) → 200; 404 |
+| `POST` | `/users/{id}/resume` | Upload a PDF résumé (multipart field `file`) → 200; 404 unknown user, 413 too large, 415 not a PDF, 422 unreadable/scanned/too long, 502 skill extraction failed |
 | `POST` | `/applications` | Create an application (`user_id`, `company_name`, `job_title`, `job_description`) → 201 |
 | `GET` | `/applications` | List applications |
 | `GET` | `/applications/{id}` | Get one application |
@@ -72,7 +75,13 @@ If a step fails, the run and the analysis are marked `FAILED` with the step name
 | `GET` | `/applications/{id}/analysis` | Latest completed analysis and latest run |
 
 Interactive docs: http://127.0.0.1:8000/docs once the server is running.
-There is no endpoint for creating users yet (it arrives in milestone 3), so for now create a user directly in the database.
+
+### Upload a résumé
+
+1. `POST /users` to create a user.
+2. `POST /users/{id}/resume` with a PDF. The text is extracted, contact details and your name are redacted, and Gemini extracts a headline, summary, education and skills. A skill is kept only if its quote really appears in the résumé. The profile and the résumé skills are saved in one transaction.
+3. Re-uploading replaces the résumé text and the old résumé skills. Skills you added by hand (`manual`) are never changed or removed, and a non-empty headline, summary or education is not overwritten.
+4. Run `POST /applications/{id}/analyze` as before; the analysis now matches against the résumé skills.
 
 ## Setup
 
@@ -106,13 +115,13 @@ python -m alembic -x db=test upgrade head   # once, to prepare the test database
 python -m pytest -q
 ```
 
-The tests run against the `_test` database only and replace Gemini with a fake, so they need no network or API key. Current result: **126 passed**.
+The tests run against the `_test` database only and replace Gemini with a fake, so they need no network or API key. Current result: **242 passed**.
 
 ## Roadmap
 
 - [x] **M1:** testable foundation: test database, migrations, Gemini timeouts and error handling
 - [x] **M2:** deterministic matching, evidence-grounded extraction, background runs
-- [ ] **M3:** résumé PDF upload, PII redaction before Gemini, candidate skill extraction, `POST /users`
+- [x] **M3:** résumé PDF upload, PII redaction before Gemini, candidate skill extraction, `POST /users`
 - [ ] **M4:** evaluation on about 25 real, hand-labelled job posts (precision / recall / F1), comparing prompt versions
 - [ ] **M5:** full README, Postman collection, demo
 - [ ] **Phase B:** pgvector / RAG (only after Phase A is finished)
@@ -120,5 +129,6 @@ The tests run against the `_test` database only and replace Gemini with a fake, 
 ## Known limitations
 
 - No authentication or authorisation.
+- Redaction is rule-based, not perfect. Name parts shorter than 3 characters or matching an existing skill name, bare personal domains, street addresses, and phone numbers after qualifiers like "Phone (office):" may still reach Gemini.
 - Strict evidence checking can drop requirements that the job post words differently. Milestone 4 will measure this.
 - Not yet tested end to end against live Gemini in CI; the automated tests use a fake.

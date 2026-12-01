@@ -158,3 +158,13 @@ class ProfileOut(BaseModel):
 class UserDetailResponse(UserResponse):
     profile: ProfileOut | None = None
     skills: list[UserSkillOut]
+
+
+class ResumeUploadResponse(BaseModel):
+    user_id: UUID
+    pages: int
+    resume_chars: int
+    skills_added: list[str]
+    skills_kept_manual: list[str]
+    skills_dropped: int
+    prompt_version: str

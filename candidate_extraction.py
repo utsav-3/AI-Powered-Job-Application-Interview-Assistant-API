@@ -1,6 +1,7 @@
 """Extract a candidate profile with Gemini, keeping only skills whose quote is really in the résumé."""
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 
 from gemini_service import generate_structured
@@ -35,12 +36,21 @@ def _clean(value: str | None, limit: int, *, one_line: bool = False) -> str | No
     return value
 
 
+def _has_control_char(value: str) -> bool:
+    return any(
+        ord(c) < 32 or ord(c) == 127 or unicodedata.category(c).startswith("C")
+        for c in value
+    )
+
+
 def build_candidate_prompt(redacted_resume: str) -> str:
     return candidate_v1.render(resume_text=redacted_resume)
 
 
 @dataclass(frozen=True)
 class CandidateResult:
+    """`raw` is audit-only; only `kept` may be stored or returned."""
+
     raw: CandidateExtraction
     kept: CandidateExtraction
     dropped: int
@@ -56,8 +66,7 @@ def extract_candidate(redacted_resume: str, *, client=None) -> CandidateResult:
         evidence = skill.evidence.strip()
         if (
             len(name) <= MAX_NAME_LENGTH
-            and "\n" not in name
-            and "\r" not in name
+            and not _has_control_char(name)
             and len(evidence) <= MAX_EVIDENCE_LENGTH
             and evidence_in_text(evidence, redacted_resume)
             and name_in_evidence(name, evidence)
