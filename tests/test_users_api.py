@@ -121,3 +121,28 @@ def test_race_leaves_single_row(client, db_session):
     assert r.status_code == 409
     n = db_session.query(User).filter(func.lower(User.email) == "one@example.com").count()
     assert n == 1
+
+
+def _load_migration():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "mig0004", "alembic/versions/0004_user_skill_source.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_migration_case_duplicate_check(db_session):
+    from sqlalchemy import text
+    mod = _load_migration()
+    conn = db_session.connection()
+    assert mod._count_case_duplicates(conn) == 0
+    # DDL is transactional in Postgres: drop the index inside a savepoint.
+    sp = db_session.begin_nested()
+    conn.execute(text("DROP INDEX uq_users_email_lower"))
+    make_user(db_session, email="Dup@Example.com")
+    make_user(db_session, email="dup@example.com")
+    assert mod._count_case_duplicates(conn) == 1
+    sp.rollback()
+    assert mod._count_case_duplicates(conn) == 0

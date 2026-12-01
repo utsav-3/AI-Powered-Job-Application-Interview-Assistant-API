@@ -1,5 +1,5 @@
 from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks
-from sqlalchemy import func
+from sqlalchemy import func, literal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from uuid import UUID
@@ -30,7 +30,7 @@ def root():
 
 
 def _find_user_by_email(db: Session, email: str):
-    return db.query(User).filter(func.lower(User.email) == email).first()
+    return db.query(User).filter(func.lower(User.email) == func.lower(literal(email))).first()
 
 
 @app.post(
