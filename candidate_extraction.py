@@ -37,6 +37,7 @@ def _clean(value: str | None, limit: int, *, one_line: bool = False) -> str | No
 
 
 def _has_control_char(value: str) -> bool:
+    """True for any Unicode category C char (control, format e.g. ZWJ/soft hyphen, ...); intentional."""
     return any(
         ord(c) < 32 or ord(c) == 127 or unicodedata.category(c).startswith("C")
         for c in value

@@ -1,21 +1,21 @@
 import logging
+from uuid import UUID
 
 from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks, UploadFile, File
 from sqlalchemy import func, literal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from uuid import UUID
+from starlette.concurrency import run_in_threadpool
 
 import candidate_extraction
 import config
 import resume_service
 from config import ConfigError
 from database import get_db, get_session_factory
-from models import User, Application, AIAnalysis, PipelineRun
 from gemini_service import GeminiError
+from models import User, Skill, UserSkill, Application, AIAnalysis, PipelineRun
 from redaction import redact_contact_info
 from resume_store import apply_resume
-from models import Skill
 from pipeline_service import (
     format_error,
     create_pipeline_run,
@@ -23,7 +23,7 @@ from pipeline_service import (
     reap_if_stale,
     run_pipeline_job,
 )
-from schemas import   UserCreate, UserResponse, UserDetailResponse, ProfileOut, UserSkillOut, ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse, ResumeUploadResponse
+from schemas import UserCreate, UserResponse, UserDetailResponse, ProfileOut, UserSkillOut, ApplicationCreate, ApplicationResponse, ApplicationStatusUpdate, PipelineRunResponse, ApplicationAnalysisResponse, ResumeUploadResponse
 
 
 logger = logging.getLogger(__name__)
@@ -121,36 +121,47 @@ async def upload_resume(
             detail="User not found"
         )
 
+    user_id, user_name = user.id, user.name
     max_bytes = config.get_settings().max_resume_mb * 1024 * 1024
     try:
         data = await resume_service.read_upload_bounded(file, max_bytes)
-        extracted = resume_service.extract_resume_text(
-            data, file.content_type, file.filename, max_bytes
+        extracted = await run_in_threadpool(
+            resume_service.extract_resume_text,
+            data, file.content_type, file.filename, max_bytes,
         )
     except resume_service.ResumeError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
 
-    protected = [name for (name,) in db.query(Skill.name).all()]
-    protected += [us.skill.name for us in user.skills]
+    # Only this user's own skills are protected from name redaction.
+    protected = [
+        name
+        for (name,) in db.query(Skill.name)
+        .join(UserSkill, UserSkill.skill_id == Skill.id)
+        .filter(UserSkill.user_id == user_id)
+    ]
     redacted = redact_contact_info(
-        extracted.text, names=[user.name], protected=protected
+        extracted.text, names=[user_name], protected=protected
     )
+    # Nothing is written yet: end the read transaction so no connection sits
+    # idle-in-transaction while Gemini runs.
+    db.rollback()
     try:
-        result = candidate_extraction.extract_candidate(redacted)
+        result = await run_in_threadpool(candidate_extraction.extract_candidate, redacted)
     except (GeminiError, ConfigError) as e:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Skill extraction failed: " + format_error(e)
         )
 
-    applied = apply_resume(db, user, extracted.text, result)
+    # The unredacted text is the user's own data, stored in their own DB.
+    applied = await run_in_threadpool(apply_resume, db, user, extracted.text, result)
     logger.info(
         "Resume stored user=%s pages=%d chars=%d added=%d kept_manual=%d dropped=%d",
-        user.id, extracted.pages, len(extracted.text),
+        user_id, extracted.pages, len(extracted.text),
         len(applied.skills_added), len(applied.skills_kept_manual), result.dropped,
     )
     return ResumeUploadResponse(
-        user_id=user.id,
+        user_id=user_id,
         pages=extracted.pages,
         resume_chars=len(extracted.text),
         skills_added=applied.skills_added,

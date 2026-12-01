@@ -54,6 +54,10 @@ If a step fails, the run and the analysis are marked `FAILED` with the step name
 | `requirement_extraction.py`, `prompts/` | Versioned prompts and the evidence check |
 | `skill_normalizer.py`, `matching.py` | Deterministic skill matching |
 | `narrative.py` | Summary step |
+| `resume_service.py` | PDF upload: size limit, type check, text extraction |
+| `redaction.py` | Removes emails, phones, URLs and your name before text goes to Gemini |
+| `candidate_extraction.py`, `prompts/` | Gemini candidate extraction; a skill is kept only if its quote is in the résumé |
+| `resume_store.py` | Saves the profile and résumé skills in one transaction (re-upload rules) |
 | `gemini_service.py` | Gemini client: timeouts, retry, structured output |
 | `alembic/versions/` | Schema migrations |
 
@@ -79,7 +83,7 @@ Interactive docs: http://127.0.0.1:8000/docs once the server is running.
 ### Upload a résumé
 
 1. `POST /users` to create a user.
-2. `POST /users/{id}/resume` with a PDF. The text is extracted, contact details and your name are redacted, and Gemini extracts a headline, summary, education and skills. A skill is kept only if its quote really appears in the résumé. The profile and the résumé skills are saved in one transaction.
+2. `POST /users/{id}/resume` with a PDF. The text is extracted, contact details and your name are redacted, and Gemini extracts a headline, summary, education and skills. A skill is kept only if its quote really appears in the résumé. The profile and the résumé skills are saved in one transaction. The full, unredacted résumé text is stored in your own database; only the redacted copy is sent to Gemini.
 3. Re-uploading replaces the résumé text and the old résumé skills. Skills you added by hand (`manual`) are never changed or removed, and a non-empty headline, summary or education is not overwritten.
 4. Run `POST /applications/{id}/analyze` as before; the analysis now matches against the résumé skills.
 
@@ -115,7 +119,7 @@ python -m alembic -x db=test upgrade head   # once, to prepare the test database
 python -m pytest -q
 ```
 
-The tests run against the `_test` database only and replace Gemini with a fake, so they need no network or API key. Current result: **242 passed**.
+The tests run against the `_test` database only and replace Gemini with a fake, so they need no network or API key. Current result: **248 passed**.
 
 ## Roadmap
 
@@ -130,5 +134,6 @@ The tests run against the `_test` database only and replace Gemini with a fake, 
 
 - No authentication or authorisation.
 - Redaction is rule-based, not perfect. Name parts shorter than 3 characters or matching an existing skill name, bare personal domains, street addresses, and phone numbers after qualifiers like "Phone (office):" may still reach Gemini.
+- Only the account name is redacted: a different name on the résumé goes through, and skill words inside your name are only kept if they are already your own skills.
 - Strict evidence checking can drop requirements that the job post words differently. Milestone 4 will measure this.
 - Not yet tested end to end against live Gemini in CI; the automated tests use a fake.
