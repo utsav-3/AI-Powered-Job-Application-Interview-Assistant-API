@@ -29,8 +29,9 @@ def test_good_pdf():
 
 
 def test_escaped_chars_roundtrip():
-    r = extract(make_pdf(["C (lang) back\slash developer text"]))
+    r = extract(make_pdf([r"C (lang) back\slash developer text"]))
     assert "(lang)" in r.text
+    assert "back\\slash" in r.text
 
 
 def test_octet_stream_with_valid_bytes_accepted():
@@ -96,12 +97,45 @@ def test_encrypted():
 
 
 def test_text_too_long():
-    line = "word " * 15
-    page = "\n".join([line] * 30)  # ~2300 chars/page
-    e = err(make_pdf([page] * 20 + [])) if False else None
     big = "\n".join(["x" * 100] * 40)  # 4000+ chars/page
     e = err(make_pdf([big] * 14))  # ~57,000 chars
     assert (e.status_code, e.detail) == (422, "Résumé text too long")
+
+
+def test_text_too_long_stops_extracting(monkeypatch):
+    from pypdf import PageObject
+
+    calls = []
+    orig = PageObject.extract_text
+
+    def spy(self, *a, **k):
+        calls.append(1)
+        return orig(self, *a, **k)
+
+    monkeypatch.setattr(PageObject, "extract_text", spy)
+    huge = "\n".join(["x" * 100] * 600)  # > 50,000 chars on one page
+    e = err(make_pdf([huge, GOOD, GOOD]))
+    assert (e.status_code, e.detail) == (422, "Résumé text too long")
+    assert len(calls) == 1
+
+
+def test_bom_prefixed_pdf_accepted():
+    assert extract(bytes([0xEF, 0xBB, 0xBF]) + make_pdf([GOOD])).pages == 1
+
+
+def test_whitespace_prefix_boundary():
+    pdf = make_pdf([GOOD])
+    assert extract(b" " * 1024 + pdf).pages == 1
+    e = err(b" " * 1025 + pdf)
+    assert e.status_code == 415
+
+
+def test_corrupt_body_is_422():
+    pdf = make_pdf([GOOD])
+    mid = len(pdf) // 2
+    bad = pdf[:mid] + b"\x00garbage\xff" * 20 + pdf[mid + 160:]
+    e = err(bad)
+    assert e.status_code == 422
 
 
 class FakeUpload:

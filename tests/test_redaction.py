@@ -68,3 +68,18 @@ def test_short_parts_ignored():
 
 def test_regex_chars_escaped():
     assert r("x a+b y", names=["a+b"]) == "x [NAME] y"
+
+
+def test_tech_word_name_parts_kept_full_name_redacted():
+    out = r("Rust Go dev knows Rust and Go.", names=["Rust Go"])
+    assert out == "[NAME] dev knows Rust and Go."
+
+
+def test_protected_terms_kept():
+    out = r("Asha built Kafka pipelines", names=["Asha Kafka"], protected=["Kafka"])
+    assert out == "[NAME] built Kafka pipelines"
+
+
+def test_year_runs_not_phone():
+    assert r("2019 2020 2021") == "2019 2020 2021"
+    assert r("+91 98765 43210") == "[PHONE]"

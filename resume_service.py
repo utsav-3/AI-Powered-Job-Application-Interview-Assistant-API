@@ -37,7 +37,7 @@ async def read_upload_bounded(upload, max_bytes: int) -> bytes:
         buf += chunk
         if len(buf) > max_bytes:
             raise _too_large(max_bytes)
-    return bytes(buf)
+    return buf  # bytearray: avoids a second full copy
 
 
 def _looks_like_pdf(data: bytes) -> bool:
@@ -62,7 +62,15 @@ def extract_resume_text(
         pages = len(reader.pages)
         if pages > MAX_PAGES:
             raise ResumeError(422, f"PDF has too many pages (max {MAX_PAGES})")
-        text = "\n".join((p.extract_text() or "") for p in reader.pages)
+        parts: list[str] = []
+        total = 0
+        for page in reader.pages:
+            piece = page.extract_text() or ""
+            parts.append(piece)
+            total += len(piece) + 1
+            if total - 1 > MAX_TEXT_CHARS:
+                raise ResumeError(422, "Résumé text too long")
+        text = "\n".join(parts)
     except ResumeError:
         raise
     except Exception as exc:  # pypdf errors, ValueError/KeyError/TypeError, recursion
