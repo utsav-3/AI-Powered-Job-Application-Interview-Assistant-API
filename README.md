@@ -6,7 +6,7 @@ The matching is **deterministic and evidence-based**:
 
 - Gemini only *extracts* the job's requirements, and every requirement must quote the job post word for word.
 - Plain Python code decides which skills are matched, which are missing, and the score.
-- Gemini then writes a short summary. It never sees the résumé.
+- Gemini then writes a short summary. The résumé text is redacted (contact details and your name removed) before skill extraction, and the narrative step never sees the résumé.
 
 > **Status: work in progress (Phase A, milestones 1–3 of 5 done).**
 > The labelled evaluation set (precision/recall/F1) and the Postman collection come in the next milestones.
@@ -119,7 +119,7 @@ python -m alembic -x db=test upgrade head   # once, to prepare the test database
 python -m pytest -q
 ```
 
-The tests run against the `_test` database only and replace Gemini with a fake, so they need no network or API key. Current result: **248 passed**.
+The tests run against the `_test` database only and replace Gemini with a fake, so they need no network or API key. Current result: **271 passed**.
 
 ## Roadmap
 
@@ -133,7 +133,9 @@ The tests run against the `_test` database only and replace Gemini with a fake, 
 ## Known limitations
 
 - No authentication or authorisation.
-- Redaction is rule-based, not perfect. Name parts shorter than 3 characters or matching an existing skill name, bare personal domains, street addresses, and phone numbers after qualifiers like "Phone (office):" may still reach Gemini.
+- Redaction is rule-based, not perfect. Name parts shorter than 3 characters or that are one of your own skills, bare personal domains, street addresses, and phone numbers after qualifiers like "Phone (office):" may still reach Gemini.
 - Only the account name is redacted: a different name on the résumé goes through, and skill words inside your name are only kept if they are already your own skills.
 - Strict evidence checking can drop requirements that the job post words differently. Milestone 4 will measure this.
+- Long numeric IDs (16–18 digits, e.g. card numbers or ORCID iDs) are redacted as `[PHONE]`.
+- The upload size cap is enforced after the upload is received (the server spools it to disk first); a `Content-Length` pre-check rejects obviously oversized requests early.
 - Not yet tested end to end against live Gemini in CI; the automated tests use a fake.

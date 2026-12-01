@@ -117,7 +117,6 @@ class Narrative(BaseModel):
     interview_topics: list[str] = Field(max_length=15)
 
 
-
 class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr = Field(max_length=255)

@@ -67,7 +67,10 @@ def extract_resume_text(
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
-            raise ResumeError(422, "Could not read PDF")
+            # Permission-only encryption (empty user password) is readable;
+            # a real user password, or a missing crypto backend, is not.
+            if not reader.decrypt(""):
+                raise ResumeError(422, "Could not read PDF")
         pages = len(reader.pages)
         if pages > MAX_PAGES:
             raise ResumeError(422, f"PDF has too many pages (max {MAX_PAGES})")

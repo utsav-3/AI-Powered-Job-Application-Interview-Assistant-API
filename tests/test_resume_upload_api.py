@@ -195,3 +195,17 @@ def test_only_kept_skills_stored(client, db_session, monkeypatch):
     db_session.expire_all()
     names = {us.skill.name for us in db_session.query(UserSkill).filter_by(user_id=user.id)}
     assert names == {"Python"}
+
+
+def test_inflated_content_length_413_before_reading(client, db_session, monkeypatch):
+    fake(monkeypatch)
+    user = make_committed_user(db_session)
+    settings = config.get_settings()
+    monkeypatch.setattr(config, "get_settings", lambda: replace(settings, max_resume_mb=1))
+    resp = client.post(
+        f"/users/{user.id}/resume",
+        files={"file": ("cv.pdf", pdf(), "application/pdf")},
+        headers={"Content-Length": str(10 * 1024 * 1024)},
+    )
+    assert resp.status_code == 413
+    assert resp.json() == {"detail": "File too large (max 1 MB)"}

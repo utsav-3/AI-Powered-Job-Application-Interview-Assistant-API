@@ -1,7 +1,7 @@
 import logging
 from uuid import UUID
 
-from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, status, BackgroundTasks, UploadFile, File, Request
 from sqlalchemy import func, literal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -93,7 +93,7 @@ def get_user(user_id: UUID, db: Session = Depends(get_db)):
         )
     skills = sorted(
         (UserSkillOut(name=us.skill.name, source=us.source) for us in user.skills),
-        key=lambda s: s.name,
+        key=lambda s: s.name.lower(),
     )
     return UserDetailResponse(
         id=user.id,
@@ -105,24 +105,50 @@ def get_user(user_id: UUID, db: Session = Depends(get_db)):
     )
 
 
+def _load_upload_context(db: Session, user_id: UUID):
+    """Sync DB reads for the upload route (run in the threadpool)."""
+    user = db.get(User, user_id)
+    if user is None:
+        return None
+    user_name = user.name
+    # Only this user's own skills are protected from name redaction.
+    protected = [
+        name
+        for (name,) in db.query(Skill.name)
+        .join(UserSkill, UserSkill.skill_id == Skill.id)
+        .filter(UserSkill.user_id == user_id)
+    ]
+    # Nothing is written yet: end the read transaction so no connection sits
+    # idle-in-transaction while Gemini runs.
+    db.rollback()
+    return user, user_name, protected
+
+
 @app.post(
     "/users/{user_id}/resume",
     response_model=ResumeUploadResponse
 )
 async def upload_resume(
     user_id: UUID,
+    request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    user = db.get(User, user_id)
-    if user is None:
+    context = await run_in_threadpool(_load_upload_context, db, user_id)
+    if context is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found"
         )
+    user, user_name, protected = context
 
-    user_id, user_name = user.id, user.name
     max_bytes = config.get_settings().max_resume_mb * 1024 * 1024
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > max_bytes + 64 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File too large (max {max_bytes // (1024 * 1024)} MB)",
+        )
     try:
         data = await resume_service.read_upload_bounded(file, max_bytes)
         extracted = await run_in_threadpool(
@@ -132,19 +158,9 @@ async def upload_resume(
     except resume_service.ResumeError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail)
 
-    # Only this user's own skills are protected from name redaction.
-    protected = [
-        name
-        for (name,) in db.query(Skill.name)
-        .join(UserSkill, UserSkill.skill_id == Skill.id)
-        .filter(UserSkill.user_id == user_id)
-    ]
     redacted = redact_contact_info(
         extracted.text, names=[user_name], protected=protected
     )
-    # Nothing is written yet: end the read transaction so no connection sits
-    # idle-in-transaction while Gemini runs.
-    db.rollback()
     try:
         result = await run_in_threadpool(candidate_extraction.extract_candidate, redacted)
     except (GeminiError, ConfigError) as e:

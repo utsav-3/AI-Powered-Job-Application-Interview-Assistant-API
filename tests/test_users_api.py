@@ -62,6 +62,14 @@ def test_get_user_detail(client, db_session):
     assert "resume_text" not in r.text
 
 
+def test_get_user_skills_sorted_case_insensitively(client, db_session):
+    user = make_user(db_session)
+    make_user_skill(db_session, user, "Python")
+    make_user_skill(db_session, user, "aws")
+    body = client.get(f"/users/{user.id}").json()
+    assert [s["name"] for s in body["skills"]] == ["aws", "Python"]
+
+
 def test_get_user_without_profile(client, db_session):
     user = make_user(db_session)
     body = client.get(f"/users/{user.id}").json()

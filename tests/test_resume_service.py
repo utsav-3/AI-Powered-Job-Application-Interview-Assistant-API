@@ -192,3 +192,31 @@ def test_single_huge_page_aborts_mid_extraction(monkeypatch):
     e = err(data)
     assert e.detail == "Résumé text too long"
     assert 0 < len(calls) < len(full)
+
+
+def _encrypted(user_pw, owner_pw):
+    w = PdfWriter()
+    w.append(PdfReader(io.BytesIO(make_pdf([GOOD]))))
+    w.encrypt(user_pw, owner_pw)
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+def test_permission_only_encrypted_pdf_is_read():
+    r = extract(_encrypted("", "owner"))
+    assert "FastAPI" in r.text
+
+
+def test_user_password_pdf_rejected():
+    e = err(_encrypted("pw", "owner"))
+    assert (e.status_code, e.detail) == (422, "Could not read PDF")
+
+
+def test_decrypt_dependency_missing_is_422(monkeypatch):
+    def boom(self, password):
+        raise ImportError("cryptography missing")
+
+    monkeypatch.setattr(PdfReader, "decrypt", boom)
+    e = err(_encrypted("", "owner"))
+    assert (e.status_code, e.detail) == (422, "Could not read PDF")

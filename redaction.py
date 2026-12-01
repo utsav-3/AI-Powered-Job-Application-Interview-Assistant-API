@@ -28,7 +28,7 @@ _URL = re.compile(
     rf"(?:/[^\s<>\"']*{_END})?)",
     re.IGNORECASE,
 )
-_PHONE = re.compile(r"(?<![\w.])(?:\+|\()?\d(?:[ 	().-]*\d){9,17}(?!\d)")
+_PHONE = re.compile(r"(?<![\w.])(?:\+|\()?\d(?:[ \t().-]*\d){9,17}(?!\d)")
 
 # A name part must be a whole word; an apostrophe (straight or curly) before
 # the left edge counts as a word character so "O'Kumar" does not match.
@@ -40,7 +40,7 @@ _RIGHT = r"(?!\w)(?!['" + chr(0x2019) + r"](?!s(?!\w)))"
 _YEAR_GROUP = re.compile(r"(?:19|20)\d\d")
 
 # A number directly after a label: Phone: 555-1234 567 / 98765 43210
-_NUM = r"[+(]?\d(?:[ 	().\/-]*\d){5,}"
+_NUM = r"[+(]?\d(?:[ \t().\/-]*\d){5,}"
 _LABELLED = re.compile(
     r"\b(?:phone|tel|telephone|mobile|mob|cell|contact|whatsapp|ph)\b(?!\.?\s*d\b)"
     r"(?:\s*(?:no\.?|number|#))?\s*[:.\-]?\s*"
