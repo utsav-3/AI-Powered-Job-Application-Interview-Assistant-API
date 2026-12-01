@@ -40,7 +40,8 @@ class User(Base):
 
     created_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
     )
     profile = relationship(
     "UserProfile",
@@ -86,12 +87,14 @@ class UserProfile(Base):
 
     created_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
     )
 
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
+        nullable=False,
         onupdate=func.now()
     )
 
@@ -139,17 +142,20 @@ class Application(Base):
 
     applied_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
     )
 
     created_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
     )
 
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
+        nullable=False,
         onupdate=func.now()
     )
 
@@ -171,6 +177,16 @@ class AIAnalysis(Base):
             ondelete="CASCADE"
         ),
         nullable=False
+    )
+
+    pipeline_run_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "pipeline_runs.id",
+            ondelete="SET NULL",
+            name="fk_ai_analysis_pipeline_run"
+        ),
+        nullable=True
     )
 
     status = Column(
@@ -233,12 +249,14 @@ class AIAnalysis(Base):
 
     created_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
     )
 
     updated_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
+        nullable=False,
         onupdate=func.now()
     )
     
@@ -296,7 +314,8 @@ class PipelineRun(Base):
 
     created_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
     )
 class Skill(Base):
 
@@ -316,7 +335,8 @@ class Skill(Base):
 
     created_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
     )
 
     user_skills = relationship(
@@ -352,7 +372,8 @@ class UserSkill(Base):
 
     created_at = Column(
         DateTime(timezone=True),
-        server_default=func.now()
+        server_default=func.now(),
+        nullable=False
     )
 
     user = relationship(

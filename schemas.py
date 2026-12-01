@@ -63,3 +63,26 @@ class AIAnalysisResult(BaseModel):
     missing_skills: list[str]
     interview_topics: list[str]
     summary: str
+
+
+class AnalysisResponse(BaseModel):
+    id: UUID
+    application_id: UUID
+    pipeline_run_id: UUID | None
+    status: str
+    match_score: float | None
+    required_skills: list[str] | None
+    matched_skills: list[str] | None
+    missing_skills: list[str] | None
+    interview_topics: list[str] | None
+    summary: str | None
+    model_name: str | None
+    prompt_version: str | None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ApplicationAnalysisResponse(BaseModel):
+    analysis: AnalysisResponse
+    latest_run: PipelineRunResponse | None
